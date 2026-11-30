@@ -7,6 +7,7 @@ import requests
 from dotenv import load_dotenv
 
 from schemas.source_types import FINNHUB
+from services.dashboard_errors import DashboardDataError, provider_boundary
 
 
 FINNHUB_SYMBOLS = [
@@ -30,12 +31,13 @@ def _utc_now_naive():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+@provider_boundary
 def fetch_equity_quotes():
     load_dotenv()
 
     api_key = os.getenv("FINNHUB_API_KEY")
     if not api_key:
-        raise RuntimeError("FINNHUB_API_KEY is missing from environment")
+        raise DashboardDataError("MISSING_FINNHUB_KEY")
 
     timestamp = _utc_now_naive()
     rows = []

@@ -2,7 +2,8 @@
 
 ## Teammate setup
 
-All application changes are on `main`. Use **Python 3.13** (the pinned inference
+Use `main` after the implementation PR is merged, or its reviewed branch during
+review. Use **Python 3.13** (the pinned inference
 runtime requires at least 3.12) and **Node 22.12+**. Frontend versions are recorded
 in the lockfile; use `npm ci`.
 
@@ -23,6 +24,20 @@ python -m scenario_modeling.install_bundle
 python -m scenario_modeling.run_bundle_smoke_test --bundle scenario_modeling/artifacts/scenario_playground_ridge/v1.0.0 --forbid-training-data
 ```
 
+`init_db.py` creates legacy tables only; it deliberately excludes the protected
+scenario snapshot table and, on PostgreSQL, `source_observations`. The latter
+requires `python -m scripts.migrate_source_observations --check` from `backend/`;
+see `backend/DASHBOARD_RESTORATION_REPORT.md` for the reviewed migration and
+restoration evidence. For Scenario Playground PostgreSQL setup, run
+`python -m scripts.migrate_scenario_state --check` from `backend/`, and apply the
+explicit migration with `--apply` only against the intended database. See
+`scenario_modeling/CURRENT_MARKET_STATE_HANDOFF.md` for the separate refresh setup.
+
+Both refresh workflows are scheduler-ready, not deployed by this implementation.
+See `backend/DASHBOARD_REFRESH_HANDOFF.md` for dashboard setup and
+`backend/FINAL_DELIVERY_REVIEW.md` for the exact PR inventory, validation evidence
+and public-deployment gates. Do not enable scheduled writes before operator setup.
+
 On Windows, create the environment with `py -3.13 -m venv .venv` and activate it
 in PowerShell with `.\.venv\Scripts\Activate.ps1`; use `Copy-Item` instead of `cp`.
 
@@ -41,8 +56,12 @@ npm ci
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173/>. Scenario calculations need the model bundle but no
-API keys. Dashboard data comes from the local database; the repository's existing
+Open <http://127.0.0.1:5173/>. Scenario requests need the model bundle and a compatible,
+sufficiently fresh stored scenario snapshot, but make no provider calls. The
+independent backend command `python -m scripts.refresh_scenario_state` requires
+PostgreSQL DATABASE_URL and FRED_API_KEY to populate that snapshot. See
+[the current-state handoff](scenario_modeling/CURRENT_MARKET_STATE_HANDOFF.md).
+Dashboard data comes from the configured database; the repository's existing
 database snapshot may be old. Refresh it with `python data_fetcher.py` from
 `backend/` after configuring the provider keys. Gemini requires `GEMINI_API_KEY`;
 summary generation uses stored market evidence and shows its observation dates.
@@ -66,8 +85,9 @@ Results remain hidden until a scenario is run. Each run sends the eight inputs t
 ### How the model works
 
 Version 1 uses 12 trained Ridge pipelines from the separately versioned model
-bundle. It evaluates eight hypothetical shocks against a fixed June 11, 2026
-market state over a 21-trading-day horizon. Results show the additional impact
+bundle. The API evaluates eight hypothetical shocks against the latest compatible
+validated stored state over a 21-trading-day horizon. Missing or expired state
+returns 503, never an implicit June fallback. Results show the additional impact
 relative to that baseline; zero inputs therefore produce zero incremental impact.
 The bundled model uses historical predictive associations, not causal estimates,
 and does not retrieve live data or retrain during inference. The earlier rule
@@ -97,11 +117,14 @@ Positive values represent increases or upside surprises; negative values represe
 | Field | Meaning |
 | --- | --- |
 | `summary` | Short interpretation of the projected market environment |
-| `regime` | Regime associated with the bundled historical model state |
+| `regime` | Regime associated with the validated stored model state |
 | `confidence` | Qualitative confidence level for the scenario classification |
 | `asset_deltas` | Projected changes for the S&P 500, NASDAQ, 10-year yield, DXY, gold, and oil |
 | `sector_impacts` | Projected percentage impacts for technology, energy, financials, utilities, healthcare, and consumer discretionary |
 | `explanation` | Explanation of the model drivers and research limitations |
+| `context` | Baseline date, horizon, effect type and neutral-input indicator |
+| `state` | Stored snapshot ID, dates, age, session lag and source warnings |
+| `projections` | All 12 targets' unrounded baseline, scenario and increment, with units, confidence, warnings and drivers |
 
 Values under `asset_deltas` are percentages except for `ten_year_yield_bps`, which is expressed in basis points. Values under `sector_impacts` are percentages.
 
@@ -130,12 +153,12 @@ curl -X POST http://127.0.0.1:8000/api/scenario/run \
   }'
 ```
 
-A successful request returns HTTP 200 and JSON containing all response fields described above. The interactive contract and request tester are also available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Running a scenario requires no database records or external API keys.
+A successful request returns HTTP 200 and the response fields above. The interactive contract is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Serving requires a compatible fresh database snapshot and the verified bundle, but no external provider calls or provider API keys.
 
 ### Model versioning
 
-Future models or market-state snapshots should be distributed as new, validated
-bundle versions. Do not silently replace the pinned release artifacts.
+Publish future models as new verified bundle versions. Refreshes append new
+compatible market-state snapshots to the database without changing the bundle.
 
 Scenario input units: CPI, GDP growth, and unemployment shocks use percentage
 points; Fed funds uses basis points; PMI and VIX use index points; oil and DXY

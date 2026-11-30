@@ -250,7 +250,7 @@ Generated summary JSON:
             "error": False,
         }
     except Exception as exc:
-        print("WARNING: semantic verifier failed:", exc)
+        print("WARNING: semantic verifier failed; upstream verification unavailable.")
         return {
             "passed": False,
             "issues": ["Semantic verifier could not complete the accuracy check."],

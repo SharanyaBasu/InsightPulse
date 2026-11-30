@@ -79,6 +79,13 @@ jobs:
       - name: Backend regression tests (providers offline)
         run: python -m pytest tests -q --junitxml=../backend-test-results.xml
         working-directory: backend
+      - name: Current-state ML regression tests (offline, no fitting)
+        run: >-
+          python -B -m unittest
+          scenario_modeling.tests.test_current_market_state
+          scenario_modeling.tests.test_current_state_timing
+          scenario_modeling.tests.test_historical_state_parity
+          scenario_modeling.tests.test_state_features.StateFeatureUnitTests
       - name: Save backend and model results
         if: always()
         uses: actions/upload-artifact@v4
