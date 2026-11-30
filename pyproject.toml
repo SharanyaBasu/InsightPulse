@@ -16,6 +16,19 @@ dependencies = [
   "threadpoolctl==3.6.0",
 ]
 
+[project.optional-dependencies]
+refresh = [
+  "requests==2.32.5",
+  "yfinance==1.2.0",
+  "python-dotenv==1.2.2",
+  "tzdata==2025.3",
+  "pandas_market_calendars==5.6.1",
+  "exchange-calendars==4.13.3",
+  "korean_lunar_calendar==0.4.0",
+  "pyluach==2.3.0",
+  "toolz==1.2.0",
+]
+
 [tool.setuptools.packages.find]
-include = ["scenario_modeling", "scenario_modeling.src"]
+include = ["scenario_modeling", "scenario_modeling.src", "scenario_modeling.src.downloaders"]
 exclude = ["scenario_modeling.artifacts*", "scenario_modeling.tests*"]
