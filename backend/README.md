@@ -16,7 +16,7 @@ pip install -r requirements.txt
 ```
 
 `requirements.txt` installs the repo-root `scenario_modeling` package in editable mode
-(`-e ..`) so FastAPI can `import scenario_modeling` when launched from `backend/`.
+(`-e ..[refresh]`) so FastAPI can `import scenario_modeling` when launched from `backend/`.
 No `PYTHONPATH` or `sys.path` edits are required.
 
 For the Ridge model binary, place the full GitHub release folder at:
@@ -44,6 +44,23 @@ DATABASE_URL=your_database_url
 
 `DATABASE_URL` is optional. If it is missing, the backend uses local SQLite at `backend/insightpulse.db`.
 
+For Scenario Playground deployment, use the verified PostgreSQL DATABASE_URL and
+the explicit snapshot migration, not broad initialization. The independent
+`python -m scripts.refresh_scenario_state` command fetches, validates and persists
+state; it requires FRED_API_KEY and rejects SQLite. Scenario requests use stored
+state without provider retrieval or a June-state fallback. Missing/expired state
+returns 503. Defaults are two completed NYSE sessions and seven elapsed days;
+SCENARIO_STATE_MAX_SESSION_LAG and SCENARIO_STATE_MAX_AGE_DAYS configure those limits.
+See scenario_modeling/CURRENT_MARKET_STATE_HANDOFF.md at the repository root for
+the applied migration, refresh workflow and scheduler-ready setup.
+
+`python -m scripts.refresh_scenario_state --check-only` performs a read-only
+stored-cutoff freshness check without provider access. Exit 1 indicates an
+operational failure; exit 2 requests freshness intervention. The workflow includes
+bounded staggered refresh attempts and a separate daily check. An unchanged
+cutoff is not made fresher by inserting another snapshot. See the handoff guide
+for retry deadlines, JSON receipts and manual recovery.
+
 `GEMINI_API_KEY` is required for the LLM daily summary endpoint to work.
 
 `GEMINI_MODEL` is optional. If it is missing, the backend uses `gemini-3.5-flash`.
@@ -52,13 +69,37 @@ Note: `.vscode/settings.json` only configures an optional SQLTools connection to
 
 ## Run
 
-Create database tables:
+Create legacy database tables (excluding migration-owned PostgreSQL tables):
 
 ```bash
 python init_db.py
 ```
 
+For Scenario Playground PostgreSQL setup, inspect the explicit migration with
+`python -m scripts.migrate_scenario_state --check`, then use `--apply` only after
+verifying the intended database. Broad SQLAlchemy initialization does not install
+the snapshot table's RLS, permissions or append-only protections.
+
 Fetch and load market/macro data:
+
+PostgreSQL `source_observations` uses the explicit
+`python -m scripts.migrate_source_observations --check` runner; applying requires
+`--apply --confirm-database <verified-database-name>` against the pinned, verified
+InsightPulse target. Incompatible existing schemas are rejected, not repaired.
+Task 12 applied this narrow migration and restored genuine dashboard data; see
+[the restoration report](DASHBOARD_RESTORATION_REPORT.md). Ingestion no longer
+creates tables or requires DDL privileges. SQLite legacy initialization still
+creates its source-date table. See
+[Dashboard ingestion safety](DASHBOARD_INGESTION_SAFETY.md) for the exact data
+contract, logging-failure semantics and public-route restrictions.
+
+Independent automation is now scheduler-ready via
+`python -m scripts.refresh_dashboard --check-only` / `--scheduled`. It uses the
+same safe ingestion functions, skips current work, preserves the daily summary
+cache and never runs migrations or backups. The dashboard workflow requires the
+explicit DASHBOARD_REFRESH_ENABLED=true repository variable; it has not been
+enabled here. See [the refresh handoff](DASHBOARD_REFRESH_HANDOFF.md) for schedules,
+secrets, monitoring, bounded retries and manual recovery.
 
 ```bash
 python data_fetcher.py
@@ -99,8 +140,8 @@ cd backend
 
 Overview responses include `data_dates` and per-card/indicator `observed_on`
 values. `last_updated` is snapshot generation time, not the observation date.
-The next macro ingestion creates a `source_observations` table and stores the
-latest original FRED observation dates before forward filling. Existing legacy
+The explicitly migrated `source_observations` table stores the latest original
+FRED observation dates before forward filling. Existing legacy
 records have unknown source dates; the API does not infer dates from repeated
 values or database row dates. Dates identify observation periods, not release
 timestamps.

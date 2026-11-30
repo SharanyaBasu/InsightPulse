@@ -1,0 +1,62 @@
+name: Dashboard refresh
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Refresh due dashboard components or inspect stored freshness
+        type: choice
+        options: [refresh, check]
+        default: check
+  schedule:
+    # Summer 20:35,21:35,22:35 ET; winter 19:35(check),20:35,21:35 ET.
+    - cron: '35 0,1,2 * * *'
+    # Daily morning check, including weekends: 08:49 EDT / 07:49 EST.
+    - cron: '49 12 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: dashboard-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.DASHBOARD_REFRESH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHON_DOTENV_DISABLED: '1'
+      TZ: America/New_York
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install existing backend dependencies
+        working-directory: backend
+        run: python -m pip install -r requirements.txt
+      - name: Refresh or inspect dashboard independently
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DASHBOARD_DATABASE_URL }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          MANUAL_MODE: ${{ inputs.mode }}
+        run: |
+          if [[ -z "$DATABASE_URL" ]]; then
+            echo "::error::Set DASHBOARD_DATABASE_URL for the dashboard worker."
+            exit 1
+          fi
+          if [[ "$EVENT_SCHEDULE" == '49 12 * * *' || "$MANUAL_MODE" == 'check' ]]; then
+            python -m scripts.refresh_dashboard --check-only
+          else
+            if [[ "$EVENT_NAME" == 'workflow_dispatch' ]]; then
+              python -m scripts.refresh_dashboard
+            else
+              python -m scripts.refresh_dashboard --scheduled
+            fi
+          fi

@@ -36,8 +36,9 @@ def download_document(
     credential_environment_variable: str | None = None,
     dataset_status: str = ACCESS_METHOD_UNVERIFIED,
     expected_file_signature: bytes | None = None,
+    source_dir: Path | None = None,
 ) -> dict[str, Any]:
-    source_dir = RAW_SOURCE_DIRS[source_key]
+    source_dir = RAW_SOURCE_DIRS[source_key] if source_dir is None else source_dir
     data_path = source_dir / filename
     request_parameters = {
         "method": "GET",

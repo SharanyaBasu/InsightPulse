@@ -4,8 +4,8 @@ Loads the trusted bundle from
 ``scenario_modeling/artifacts/scenario_playground_ridge/v1.0.0`` and maps the
 research runtime result into ``ScenarioRunResponse`` for the UI.
 
-Ridge v1 uses the bundled fixed market state (sample date 2026-06-11); it does
-not refresh live market conditions.
+Uses one validated stored state per call; never retrieves providers or serves
+the bundle's embedded demonstration state.
 """
 
 from __future__ import annotations
@@ -13,8 +13,11 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from datetime import UTC, datetime
+from scenario_modeling.src.current_state_sources import NY
+from services.scenario_state_service import get_serving_state
 
-from scenario_modeling.src.scenario_runtime import load_scenario_model_bundle
+from scenario_modeling.src.scenario_runtime import BundleValidationError, load_scenario_model_bundle
 
 # Repo root is the parent of backend/
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -75,7 +78,12 @@ _VIX_REGIME_LABELS = {
 
 @lru_cache(maxsize=1)
 def _load_runtime(bundle_path: str):
-    return load_scenario_model_bundle(bundle_path)
+    try:
+        return load_scenario_model_bundle(bundle_path)
+    except Exception:
+        # The hash-checked loader can still fail at the OS/deserialization
+        # boundary. Normalize there, not around prediction or state retrieval.
+        raise BundleValidationError("Could not load the verified scenario model bundle.") from None
 
 
 def _round(value: float, digits: int = 2) -> float:
@@ -127,7 +135,7 @@ def _regime_label(research_result: dict[str, Any]) -> str:
             if raw:
                 break
     if not raw:
-        return "Fixed State (Jun 2026)"
+        return "State regime unavailable"
     return _VIX_REGIME_LABELS.get(str(raw), str(raw).replace("_", " ").title())
 
 
@@ -155,7 +163,7 @@ def _top_incremental_driver_names(research_result: dict[str, Any], limit: int = 
     return ordered
 
 
-def adapt_research_result(research_result: dict[str, Any]) -> dict[str, Any]:
+def adapt_research_result(research_result: dict[str, Any], state_metadata: dict[str, Any]) -> dict[str, Any]:
     """Map Ridge runtime output to ScenarioRunResponse fields."""
 
     targets = research_result["targets"]
@@ -165,7 +173,7 @@ def adapt_research_result(research_result: dict[str, Any]) -> dict[str, Any]:
     regime = _regime_label(research_result)
 
     context = research_result.get("context", {})
-    sample_date = context.get("sample_date") or "2026-06-11"
+    sample_date = context["sample_date"]
     horizon = research_result.get("horizon_trading_days", 21)
     sp500 = assets["sp500"]
     neutral = all(value == 0 for value in research_result["scenario_shocks"].values())
@@ -176,13 +184,13 @@ def adapt_research_result(research_result: dict[str, Any]) -> dict[str, Any]:
         )
     elif sp500 == 0:
         summary = (
-            f"Against the fixed {sample_date} market state, the S&P 500 incremental "
+            f"Against the stored {sample_date} market state, the S&P 500 incremental "
             f"{horizon}-trading-day effect rounds to 0.00%; shocks were applied."
         )
     else:
         direction = "higher" if sp500 > 0 else "lower"
         summary = (
-            f"Against the fixed {sample_date} market state, Ridge projects "
+            f"Against the stored {sample_date} market state, Ridge projects "
             f"equities {direction} ({sp500:+.2f}% S&P 500 incremental "
             f"{horizon}-trading-day effect; {confidence.lower()} research confidence)."
         )
@@ -196,14 +204,14 @@ def adapt_research_result(research_result: dict[str, Any]) -> dict[str, Any]:
             driver_text = drivers[0]
         driver_clause = f" Top incremental S&P 500 drivers: {driver_text}."
     else:
-        driver_clause = " Macro shocks are near neutral relative to the fixed state."
+        driver_clause = " Macro shocks are near neutral relative to the stored state."
 
     global_warning = research_result.get("global_warning") or (
         "Research only. Ridge outputs are predictive associations, not causal effects."
     )
     explanation = (
-        f"Evaluated on the bundled {sample_date} state "
-        f"(not live market conditions).{driver_clause} {global_warning}"
+        f"Evaluated using validated state dated {sample_date}, "
+        f"information cutoff {state_metadata['information_cutoff_at']}.{driver_clause} {global_warning}"
     )
 
     return {
@@ -219,17 +227,45 @@ def adapt_research_result(research_result: dict[str, Any]) -> dict[str, Any]:
         "asset_deltas": assets,
         "sector_impacts": sectors,
         "explanation": explanation,
+        "state": state_metadata,
+        "projections": {
+            name: {
+                "baseline_prediction":t["baseline_prediction"],
+                "scenario_prediction":t["scenario_prediction"],
+                "incremental_scenario_effect":t["incremental_scenario_effect"],
+                "unit":t["unit"],
+                "confidence":research_result["confidence"]["targets"][name],
+                "model":{key:t[key] for key in ("model_name","model_family","selected_alpha",
+                         "confidence_classification","step13_evaluation_classification",
+                         "naive_benchmark_substituted","causal_effect_claimed","production_ready")},
+                "warnings": {
+                    "model":research_result["confidence"]["targets"][name]["warnings"],
+                    "prediction_range":t["prediction_range_warnings"],
+                    "applicable":t["applicable_warnings"],
+                    "known_limitations":t["known_limitations"],
+                    "research_warning":t["warning"],
+                },
+                "drivers":research_result["explanations"]["targets"][name]["top_drivers"],
+            } for name,t in targets.items()
+        },
     }
 
 
 class RidgeScenarioEngine:
     """ScenarioEngine backed by Scenario Playground Ridge v1.0.0."""
 
-    def __init__(self, bundle_path: str | Path | None = None) -> None:
+    def __init__(self, bundle_path: str | Path | None = None, *, state_loader=None, clock=None) -> None:
         self.bundle_path = str(Path(bundle_path or DEFAULT_BUNDLE_PATH).resolve())
+        self.state_loader = state_loader or get_serving_state
+        self.clock = clock or (lambda:datetime.now(UTC))
 
     def predict(self, inputs: dict) -> dict:
         runtime = _load_runtime(self.bundle_path)
         shocks = map_api_inputs_to_model_shocks(inputs)
-        research_result = runtime.predict(shocks)
-        return adapt_research_result(research_result)
+        now = self.clock()
+        snapshot,metadata = self.state_loader(now=now)
+        research_result = runtime.predict(
+            shocks, current_state=snapshot["state_features"],
+            state_sample_date=snapshot["sample_date"],state_cutoff_date=snapshot["state_cutoff_date"],
+            diagnostic_as_of_date=now.astimezone(NY).date())
+        return adapt_research_result(research_result,metadata)

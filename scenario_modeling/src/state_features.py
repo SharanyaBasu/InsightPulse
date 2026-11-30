@@ -256,8 +256,10 @@ def _timeline_asof(
 def _cpi_state_timelines(
     panel: AlfredVintagePanel,
     sessions: pd.DatetimeIndex,
+    releases: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    releases = panel.first_release_table()
+    if releases is None:
+        releases = panel.first_release_table()
     mom_records: list[dict[str, Any]] = []
     yoy_records: list[dict[str, Any]] = []
     for row in releases.itertuples(index=False):
@@ -310,8 +312,10 @@ def _cpi_state_timelines(
 def _unemployment_timeline(
     panel: AlfredVintagePanel,
     sessions: pd.DatetimeIndex,
+    releases: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    releases = panel.first_release_table()
+    if releases is None:
+        releases = panel.first_release_table()
     return _availability_timeline(
         releases,
         value_column="value",
@@ -362,10 +366,12 @@ def _macro_features(
     sampling: pd.DataFrame,
     *,
     raw_root: Path,
+    sessions: pd.DatetimeIndex | None = None,
+    initial_releases: dict[str, pd.DataFrame] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[Path], dict[str, Any]]:
-    sessions = pd.DatetimeIndex(
-        [pd.Timestamp(item) for item in load_canonical_calendar(raw_root)]
-    )
+    if sessions is None:
+        sessions = pd.DatetimeIndex(load_canonical_calendar(raw_root))
+    initial_releases = initial_releases or {}
     cutoffs = sampling["state_cutoff_date"]
 
     lower, lower_path = load_fred_series("DFEDTARL", raw_root=raw_root)
@@ -383,12 +389,15 @@ def _macro_features(
         "UNRATE", raw_root=raw_root
     )
     gdp, gdp_path = load_atlanta_gdp_track_record(raw_root=raw_root)
+    # Live-only, independently corroborated publication date. Historical
+    # replay still uses the original frozen workbook and timing convention.
+    gdp = initial_releases.get("BEA_ADVANCE", gdp)
 
     cpi_mom_timeline, cpi_yoy_timeline = _cpi_state_timelines(
-        cpi_panel, sessions
+        cpi_panel, sessions, initial_releases.get("CPIAUCSL")
     )
     unemployment_timeline = _unemployment_timeline(
-        unemployment_panel, sessions
+        unemployment_panel, sessions, initial_releases.get("UNRATE")
     )
     gdp_timeline = _availability_timeline(
         gdp,
@@ -464,6 +473,7 @@ def _market_features(
     sampling: pd.DataFrame,
     *,
     raw_root: Path,
+    relative_to_raw: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[Path], dict[str, Any]]:
     features = pd.DataFrame(index=sampling.index)
     audit = pd.DataFrame(
@@ -499,7 +509,7 @@ def _market_features(
         audit[f"{spec.name}_age_calendar_days"] = source_ages
         diagnostics[spec.name] = {
             "source": spec.source,
-            "path": relative_path(path),
+            "path": path.relative_to(raw_root).as_posix() if relative_to_raw else relative_path(path),
             "field": spec.value_field,
             "adjustment_policy": spec.adjustment_policy,
             "maximum_source_age_calendar_days": int(source_ages.max()),
@@ -644,6 +654,20 @@ def _distribution(values: pd.Series) -> dict[str, Any]:
     }
 
 
+def build_state_for_cutoffs(
+    sampling: pd.DataFrame, *, raw_root: Path,
+    sessions: pd.DatetimeIndex | None = None,
+    initial_releases: dict[str, pd.DataFrame] | None = None,
+):
+    """Compute original Step 7 values and provenance without a sampling-file dependency."""
+    macro = _macro_features(sampling, raw_root=raw_root, sessions=sessions,
+                            initial_releases=initial_releases)
+    market = _market_features(sampling, raw_root=raw_root, relative_to_raw=sessions is not None)
+    features = pd.concat([sampling.loc[:, list(STATE_KEY_COLUMNS)], macro[0], market[0]], axis=1)
+    audit = macro[1].merge(market[1], on=list(STATE_KEY_COLUMNS), validate="one_to_one")
+    return features.loc[:, list(STATE_OUTPUT_COLUMNS)], audit, macro[2], macro[3], market[2], market[3]
+
+
 def build_state_artifacts(
     *,
     selected_sampling_path: Path = SELECTED_SAMPLING_PATH,
@@ -651,26 +675,8 @@ def build_state_artifacts(
 ) -> dict[str, Any]:
     """Build and validate all Step 7 artifacts in memory."""
     sampling = load_feature_index(selected_sampling_path)
-    macro, macro_audit, macro_paths, macro_staleness = _macro_features(
-        sampling, raw_root=raw_root
-    )
-    market, market_audit, market_paths, market_diagnostics = (
-        _market_features(sampling, raw_root=raw_root)
-    )
-
-    features = sampling.loc[:, list(STATE_KEY_COLUMNS)].copy()
-    for name in MACRO_STATE_FEATURES:
-        features[name] = macro[name]
-    features["vix_level_points"] = market["vix_level_points"]
-    for name in MARKET_DERIVED_FEATURES:
-        features[name] = market[name]
-    features = features.loc[:, list(STATE_OUTPUT_COLUMNS)]
-
-    audit = macro_audit.merge(
-        market_audit,
-        on=["sample_date", "state_cutoff_date"],
-        how="inner",
-        validate="one_to_one",
+    features, audit, macro_paths, macro_staleness, market_paths, market_diagnostics = (
+        build_state_for_cutoffs(sampling, raw_root=raw_root)
     )
     availability_columns = [
         column

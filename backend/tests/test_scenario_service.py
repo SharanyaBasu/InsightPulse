@@ -3,6 +3,9 @@ from ridge_scenario_engine import (
     map_api_inputs_to_model_shocks,
 )
 from scenario_service import DeterministicRuleEngine, run_scenario
+import pytest
+
+pytestmark = pytest.mark.usefixtures("scenario_state")
 
 
 ZERO_INPUTS = {
@@ -54,7 +57,7 @@ def test_run_scenario_returns_required_keys():
     assert result["confidence"] in {"Low", "Medium", "High"}
     assert "sp500" in result["asset_deltas"]
     assert "technology" in result["sector_impacts"]
-    assert result["context"]["baseline_date"] == "2026-06-11"
+    assert result["context"]["baseline_date"] == "2024-07-03"
 
 
 def test_run_scenario_is_deterministic():
@@ -139,7 +142,7 @@ def test_default_engine_is_ridge():
     result = engine.predict(ZERO_INPUTS)
 
     assert result["confidence"] in {"Low", "Medium", "High"}
-    assert result["context"]["baseline_date"] == "2026-06-11"
+    assert result["context"]["baseline_date"] == "2024-07-03"
     assert result["asset_deltas"]["sp500"] == 0.0
 
 

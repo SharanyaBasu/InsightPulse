@@ -5,6 +5,8 @@ from datetime import datetime, timedelta
 import pandas as pd
 import yfinance as yf
 from threading import Lock
+from services.dashboard_errors import DashboardDataError, provider_boundary
+from services.ingestion_validation import numeric_observations, validate_market_frame
 
 _DOWNLOAD_LOCK = Lock()
 
@@ -24,10 +26,11 @@ def extract_close(frame, symbol):
         close = close[symbol]
     if not isinstance(close, pd.Series):
         raise ValueError(f"Yahoo response has ambiguous Close columns for {symbol}")
-    return pd.to_numeric(close, errors="coerce").dropna()
+    return numeric_observations(close).dropna()
 
 
 
+@provider_boundary
 def fetch_market_data():
     tickers = {
         # --- Equities ---
@@ -101,17 +104,22 @@ def fetch_market_data():
             else:
                 print(f"Skipped {name}: invalid or missing Close column")
 
-        except Exception as e:
-            print(f"Error loading {name}: {e}")
+        except Exception:
+            print(f"Error loading {name}: upstream response unavailable or invalid")
 
     if not data:
-        raise RuntimeError("No valid data fetched for any ticker.")
+        raise DashboardDataError("NO_MARKET_DATA")
+
+    if set(data) != set(tickers):
+        raise DashboardDataError("INCOMPLETE_MARKET_DATA")
 
     # Combine all valid Series safely.
     df = pd.concat(data, axis=1, sort=False)
     df.dropna(inplace=True)
     if df.empty:
-        raise RuntimeError("No overlapping valid market observations were returned.")
+        raise DashboardDataError("NO_MARKET_DATA")
+
+    df = validate_market_frame(df)
 
     print(f"\nFinal dataframe shape: {df.shape}")
     print(df.tail())

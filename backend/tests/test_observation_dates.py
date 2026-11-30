@@ -22,6 +22,9 @@ def test_original_macro_date_survives_forward_filled_rows(monkeypatch):
     session = sessionmaker(bind=engine)
     monkeypatch.setattr('overview_service.SessionLocal', session)
     assert macro_observation_dates() == {}
+    # Explicit test setup mirrors the source-observation migration. Ordinary
+    # ingestion must not need permission to create application tables.
+    SourceObservation.__table__.create(engine)
     frame = pd.DataFrame({key: [1.0, 1.0] for key in ['CPI', 'Unemployment', 'Fed_Funds_Rate', 'GDP', 'DGS2', 'DGS10']}, index=pd.date_range('2026-06-10', periods=2))
     frame.attrs['observation_dates'] = {'CPI': '2026-05-01', 'DGS10': '2026-06-10'}
     with session() as db:
