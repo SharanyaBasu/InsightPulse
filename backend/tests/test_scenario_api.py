@@ -16,7 +16,7 @@ BOUNDS = {
 
 
 @pytest.fixture
-def client():
+def client(scenario_state):
     with TestClient(app.app) as client:
         yield client
 
@@ -60,7 +60,7 @@ def test_neutral_and_changed_scenarios_return_real_model_results(client):
     assert result['asset_deltas']['oil'] > 0
     assert result['sector_impacts']['energy'] > 0
     assert result['context'] == {**baseline['context'], 'neutral_inputs': False}
-    assert result['context']['baseline_date'] == '2026-06-11'
+    assert result['context']['baseline_date'] == '2024-07-03'
     assert result['context']['horizon_trading_days'] == 21
 
 
@@ -71,3 +71,10 @@ def test_missing_model_returns_actionable_service_unavailable(client, monkeypatc
     assert response.status_code == 503
     assert 'model bundle' in response.json()['detail'].lower()
     assert str(tmp_path) not in response.text
+
+
+def test_missing_state_returns_actionable_service_unavailable(client,monkeypatch):
+    from services.scenario_state_service import StateUnavailableError
+    monkeypatch.setattr(app,"run_scenario_engine",Mock(side_effect=StateUnavailableError("NO_COMPATIBLE_SNAPSHOT")))
+    response=client.post("/api/scenario/run",json={})
+    assert response.status_code==503 and "market state" in response.json()["detail"]

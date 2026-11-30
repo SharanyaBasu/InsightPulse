@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, Float, Date, JSON, String
+from sqlalchemy import BigInteger, CheckConstraint, Identity, Index, Column, Integer, Float, Date, JSON, String
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import Column, Date, DateTime, Float, Integer, String, Text
 from db import Base
 
@@ -161,3 +162,34 @@ class SourceObservation(Base):
     __tablename__ = "source_observations"
     metric = Column(String, primary_key=True)
     observed_on = Column(Date, nullable=False)
+
+
+class ScenarioMarketStateSnapshot(Base):
+    """Append-only Ridge state history; PostgreSQL protections require the explicit migration."""
+
+    __tablename__ = "scenario_market_state_snapshots"
+    snapshot_id = Column(BigInteger().with_variant(Integer, "sqlite"), Identity(always=True), primary_key=True)
+    model_version = Column(Text, nullable=False)
+    snapshot_schema_version = Column(Text, nullable=False)
+    feature_schema_id = Column(Text, nullable=False)
+    sample_date = Column(Date, nullable=False)
+    state_cutoff_date = Column(Date, nullable=False)
+    information_cutoff_at = Column(DateTime(timezone=True), nullable=False)
+    refreshed_at = Column(DateTime(timezone=True), nullable=False)
+    snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=False)
+    __table_args__ = (
+        CheckConstraint("sample_date = state_cutoff_date", name="scenario_state_dates"),
+        CheckConstraint("information_cutoff_at <= refreshed_at", name="scenario_state_times"),
+        CheckConstraint("length(model_version) > 0 AND length(snapshot_schema_version) > 0 AND length(feature_schema_id) > 0",
+                        name="scenario_state_identity"),
+        CheckConstraint("COALESCE(jsonb_typeof(snapshot) = 'object' AND jsonb_typeof(snapshot -> 'state_features') = 'object' AND jsonb_typeof(snapshot -> 'sources') = 'object' AND jsonb_typeof(snapshot -> 'warnings') = 'array' AND snapshot ->> 'validation_status' = 'VALID', false)",
+                        name="scenario_state_json").ddl_if(dialect="postgresql"),
+        CheckConstraint("COALESCE(snapshot ->> 'model_version' = model_version AND snapshot ->> 'snapshot_schema_version' = snapshot_schema_version AND snapshot ->> 'feature_schema_id' = feature_schema_id AND snapshot ->> 'sample_date' = CAST(sample_date AS text) AND snapshot ->> 'state_cutoff_date' = CAST(state_cutoff_date AS text) AND CAST(snapshot ->> 'information_cutoff_at' AS timestamptz) = information_cutoff_at AND CAST(snapshot ->> 'refreshed_at' AS timestamptz) = refreshed_at, false)",
+                        name="scenario_state_metadata").ddl_if(dialect="postgresql"),
+    )
+
+
+Index("scenario_state_latest", ScenarioMarketStateSnapshot.model_version,
+      ScenarioMarketStateSnapshot.snapshot_schema_version, ScenarioMarketStateSnapshot.feature_schema_id,
+      ScenarioMarketStateSnapshot.information_cutoff_at.desc(),
+      ScenarioMarketStateSnapshot.refreshed_at.desc(), ScenarioMarketStateSnapshot.snapshot_id.desc())

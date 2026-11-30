@@ -1,0 +1,62 @@
+name: Scenario state refresh
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Refresh now or perform a read-only freshness check
+        type: choice
+        options: [refresh, check]
+        default: refresh
+  schedule:
+    # Summer: 20:17–23:17 ET. Winter: 19:17 (skip), 20:17–22:17 ET.
+    # Delayed attempts can recover until 06 ET; no unbounded retry loop.
+    - cron: '17 0,1,2,3 * * 2-6'
+    # Independent daily check: 08:43 EDT / 07:43 EST, weekends included.
+    - cron: '43 12 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: scenario-state-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHON_DOTENV_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install refresh worker dependencies
+        run: python -m pip install ".[refresh]" "SQLAlchemy==2.0.48" "psycopg2-binary==2.9.11"
+      - name: Refresh independently of API and dashboard ingestion
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.SCENARIO_DATABASE_URL }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          MANUAL_MODE: ${{ inputs.mode }}
+        run: |
+          if [[ -z "$DATABASE_URL" ]]; then
+            echo "::error::Set SCENARIO_DATABASE_URL for the refresh worker."
+            exit 1
+          fi
+          if [[ "$EVENT_SCHEDULE" == '43 12 * * *' || "$MANUAL_MODE" == 'check' ]]; then
+            python -m scripts.refresh_scenario_state --check-only
+          else
+            if [[ -z "$FRED_API_KEY" ]]; then
+              echo "::error::Set FRED_API_KEY for refresh operations."
+              exit 1
+            fi
+            if [[ "$EVENT_NAME" == 'workflow_dispatch' ]]; then
+              python -m scripts.refresh_scenario_state
+            else
+              python -m scripts.refresh_scenario_state --scheduled
+            fi
+          fi

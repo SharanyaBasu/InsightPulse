@@ -1,7 +1,10 @@
 import logging
+import math
 
 from scenario_modeling.src.scenario_runtime import BundleValidationError
 from fastapi import FastAPI, HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from threading import Lock
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -21,12 +24,38 @@ from llm_summary import generate_summary_with_guardrail
 from datetime import date
 from schemas.scenario import ScenarioRunRequest, ScenarioRunResponse
 from scenario_service import run_scenario as run_scenario_engine
+from services.scenario_state_service import StateUnavailableError
+from services.dashboard_errors import DashboardDataError, safe_error
 
 app = FastAPI(
     title="InsightPulse Market API",
     description="Backend service for market, macro, and sentiment data.",
     version="1.0.0",
 )
+
+
+@app.exception_handler(DashboardDataError)
+async def dashboard_error_handler(request, exc):
+    return JSONResponse(status_code=503, content={"detail": str(safe_error(exc))})
+
+
+def _json_safe_validation_detail(value):
+    """Keep validation errors JSON-safe without accepting non-finite inputs."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe_validation_detail(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_safe_validation_detail(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(request, exc):
+    # Error inputs can contain NaN/Infinity even though request validation rejects
+    # them. Starlette's strict JSON response must not turn that rejection into 500.
+    detail = _json_safe_validation_detail(jsonable_encoder(exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 # --- LIVE MARKET SNAPSHOT ---
@@ -107,8 +136,11 @@ def get_macro():
 
 @app.get("/api/overview")
 def api_overview(force_refresh: bool = False):
-    data = build_overview_snapshot(force_refresh=force_refresh)
-    return JSONResponse(content=data)
+    try:
+        data = build_overview_snapshot(force_refresh=force_refresh)
+        return JSONResponse(content=data)
+    except Exception as exc:
+        raise safe_error(exc) from None
 
 # --- LLM SUMMARY ---
 
@@ -136,9 +168,9 @@ def _run_daily_ingestion() -> list[dict]:
             report.append({
                 "step": step_name,
                 "status": "failed",
-                "error": str(exc),
+                "error": str(safe_error(exc)),
             })
-            raise RuntimeError(f"Ingestion failed at step '{step_name}': {exc}") from exc
+            raise safe_error(exc) from None
     return report
 
 
@@ -202,8 +234,9 @@ def compute_daily(skip_ingestion: bool = False):
         }
 
     except Exception as e:
-        print("ERROR in compute/daily:", e)
-        return {"error": str(e)}
+        error = safe_error(e)
+        logging.getLogger(__name__).error(str(error))
+        return {"error": str(error)}
 
 _summary_lock = Lock()
 
@@ -212,10 +245,13 @@ _summary_lock = Lock()
 def summary_daily(refresh_data: bool = False):
     """Generate once per day from stored evidence; reject overlapping work promptly."""
     if not refresh_data:
-        with SessionLocal() as cached_db:
-            cached = cached_db.query(MarketSummary).filter(MarketSummary.date == date.today()).first()
-            if cached:
-                return cached.summary
+        try:
+            with SessionLocal() as cached_db:
+                cached = cached_db.query(MarketSummary).filter(MarketSummary.date == date.today()).first()
+                if cached:
+                    return cached.summary
+        except Exception:
+            raise HTTPException(503, "Market summary generation failed. Please retry shortly.") from None
     if not _summary_lock.acquire(blocking=False):
         raise HTTPException(503, "A market summary is already being generated. Retry shortly.", headers={"Retry-After": "5"})
     try:
@@ -252,7 +288,7 @@ def summary_daily(refresh_data: bool = False):
 
     except Exception as e:
         print("ERROR in /summary/daily:", type(e).__name__)
-        raise HTTPException(503, "Market summary generation failed. Please retry shortly.") from e
+        raise HTTPException(503, "Market summary generation failed. Please retry shortly.") from None
     finally:
         _summary_lock.release()
 
@@ -346,10 +382,12 @@ def run_scenario(payload: ScenarioRunRequest) -> ScenarioRunResponse:
     """
     try:
         result = run_scenario_engine(payload.model_dump())
-    except (BundleValidationError, FileNotFoundError) as exc:
-        logging.getLogger(__name__).exception("Scenario model bundle unavailable")
+    except StateUnavailableError as exc:
+        raise HTTPException(status_code=503,detail=str(exc)) from None
+    except BundleValidationError:
+        logging.getLogger(__name__).warning("Scenario model bundle unavailable")
         raise HTTPException(
             status_code=503,
             detail="Scenario model bundle unavailable. Install or restore the verified release bundle, then retry.",
-        ) from exc
+        ) from None
     return ScenarioRunResponse(**result)
