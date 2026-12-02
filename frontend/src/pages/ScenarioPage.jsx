@@ -37,8 +37,8 @@ function ResultsPlaceholder() {
   );
 }
 
-function RegimeConfidenceRow({ regime, confidence }) {
-  if (!regime && !confidence) return null;
+function RegimeRow({ regime }) {
+  if (!regime) return null;
   return (
     <div
       style={{
@@ -50,27 +50,10 @@ function RegimeConfidenceRow({ regime, confidence }) {
         fontSize: "0.82rem",
       }}
     >
-      {regime && (
-        <span>
-          <span style={{ color: "var(--text-mute)", marginRight: "0.35rem" }}>Regime</span>
-          <span style={{ color: "var(--green)", fontWeight: 700 }}>{regime}</span>
-        </span>
-      )}
-      {confidence && (
-        <span
-          style={{
-            fontSize: "0.65rem",
-            fontWeight: 600,
-            padding: "0.1rem 0.4rem",
-            border: "1px solid var(--panel-border)",
-            color: "var(--text-mute)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-          }}
-        >
-          [{confidence}]
-        </span>
-      )}
+      <span>
+        <span style={{ color: "var(--text-mute)", marginRight: "0.35rem" }}>Regime</span>
+        <span style={{ color: "var(--green)", fontWeight: 700 }}>{regime}</span>
+      </span>
     </div>
   );
 }
@@ -110,6 +93,9 @@ function ExplanationBox({ text }) {
 export default function ScenarioPage() {
   const { scenarioResult, runLoading, resultsStale, submittedInputs, lastRunAt, runError } = useMacroInputs();
   const hasResults = Boolean(scenarioResult);
+  const assetConfidence = scenarioResult?.asset_confidence ?? Object.fromEntries(
+    Object.entries(scenarioResult?.projections ?? {}).map(([key, projection]) => [key, projection.confidence]),
+  );
 
   return (
     <div>
@@ -152,13 +138,11 @@ export default function ScenarioPage() {
                 </details>
               </div>
               <ScenarioSummaryStrip summary={scenarioResult.summary} />
-              <RegimeConfidenceRow
-                regime={scenarioResult.regime}
-                confidence={scenarioResult.confidence}
-              />
+              <RegimeRow regime={scenarioResult.regime} />
               <ScenarioDeltaCards
                 assets={toDeltaAssets(scenarioResult.asset_deltas)}
                 contributions={scenarioResult.asset_contributions}
+                assetConfidence={assetConfidence}
               />
               <SectorHeatmap scenario horizon={scenarioResult.context?.horizon_trading_days} sectors={toHeatmapSectors(scenarioResult.sector_impacts)} />
               <ExplanationBox text={scenarioResult.explanation} />

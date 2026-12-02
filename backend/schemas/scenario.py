@@ -168,6 +168,32 @@ class AssetContributions(BaseModel):
     oil: AssetContributionDetail
 
 
+class ConfidenceInputRange(BaseModel):
+    outside_scenario_inputs: list[str]
+
+
+class ConfidenceBaselineFreshness(BaseModel):
+    freshness_status: str
+    state_sample_date: str | None
+    calendar_age_days: int | None
+
+
+class ConfidenceWarning(BaseModel):
+    code: str
+    message: str
+
+
+class AssetConfidenceDetail(BaseModel):
+    """Qualitative Ridge diagnostics for one asset from this scenario run."""
+
+    overall_research_confidence: str
+    walk_forward_mae: float = Field(ge=0, allow_inf_nan=False)
+    walk_forward_rows: int = Field(gt=0)
+    input_range: ConfidenceInputRange
+    state_freshness: ConfidenceBaselineFreshness
+    warnings: dict[str, list[ConfidenceWarning]]
+
+
 class SectorProjections(BaseModel):
     """Projected sector % impacts for SectorHeatmap."""
 
@@ -204,11 +230,15 @@ class ScenarioRunResponse(BaseModel):
     )
     confidence: ConfidenceLevel = Field(
         ...,
-        description="Confidence in the regime / projection call.",
+        description="Legacy aggregate confidence label. Use asset_confidence for Ridge results.",
     )
     asset_deltas: AssetProjections = Field(
         ...,
         description="Projected asset impacts (maps to delta cards).",
+    )
+    asset_confidence: dict[str, AssetConfidenceDetail] | None = Field(
+        default=None,
+        description="Same-run research confidence keyed by asset. It gives qualitative limitations.",
     )
     asset_contributions: AssetContributions = Field(
         ...,

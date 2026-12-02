@@ -191,6 +191,32 @@ def _api_confidence(research_result: dict[str, Any]) -> str:
     return worst
 
 
+def _asset_confidence_map(research_result: dict[str, Any]) -> dict[str, Any]:
+    """Select the same-run Ridge diagnostics used by the asset disclosures."""
+
+    targets = research_result["confidence"]["targets"]
+    confidence = {}
+    for asset in ASSET_TARGETS:
+        target = targets[asset]
+        confidence[asset] = {
+            "overall_research_confidence": target["overall_research_confidence"],
+            "walk_forward_mae": target["walk_forward_mae"],
+            "walk_forward_rows": target["walk_forward_rows"],
+            "input_range": {
+                "outside_scenario_inputs": target["input_range"]["outside_scenario_inputs"],
+            },
+            "state_freshness": target["state_freshness"],
+            "warnings": {
+                category: [
+                    {"code": warning["code"], "message": warning["message"]}
+                    for warning in warnings
+                ]
+                for category, warnings in target["warnings"].items()
+            },
+        }
+    return confidence
+
+
 def _regime_label(research_result: dict[str, Any]) -> str:
     per_target = research_result.get("confidence", {}).get("targets", {})
     raw = None
@@ -260,7 +286,7 @@ def adapt_research_result(
         summary = (
             f"Against the fixed {sample_date} market state, Ridge projects "
             f"equities {direction} ({sp500:+.2f}% S&P 500 incremental "
-            f"{horizon}-trading-day effect; {confidence.lower()} research confidence)."
+            f"{horizon}-trading-day effect)."
         )
 
     drivers = _top_incremental_driver_names(research_result)
@@ -293,6 +319,7 @@ def adapt_research_result(
         "regime": regime,
         "confidence": confidence,
         "asset_deltas": assets,
+        "asset_confidence": _asset_confidence_map(research_result),
         "asset_contributions": _asset_contribution_map(
             research_result,
             submitted_inputs or {},

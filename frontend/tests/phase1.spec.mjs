@@ -71,6 +71,8 @@ test('neutral rendering, historical context and edits before blur', async ({ pag
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'RUN SCENARIO', exact: true }).click();
   await expect(page.getByText(neutral.summary)).toBeVisible();
+  await expect(page.getByText('[Low]', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /research confidence unavailable/i })).toHaveCount(6);
   await expect(page.getByText('Historical baseline: 2026-06-11')).toBeVisible();
   await expect(page.getByText(/Horizon: 21 trading days/)).toBeVisible();
   await expect(page.getByText(/^\+0(?:\.00)?\s*(?:%|bps)$/)).toHaveCount(0);
@@ -94,6 +96,72 @@ test('neutral rendering, historical context and edits before blur', async ({ pag
   await expect(whyButtons.nth(1)).toHaveAttribute('aria-expanded', 'true');
   await whyButtons.nth(1).click();
   await expect(page.getByRole('heading', { name: 'NASDAQ model contributions' })).toHaveCount(0);
+});
+
+test('asset research confidence explains the diagnostics for the selected asset', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sp500 = {
+    overall_research_confidence: 'LOW_RESEARCH_CONFIDENCE_WITH_CONTEXT_WARNINGS',
+    walk_forward_mae: 4.2,
+    walk_forward_rows: 120,
+    input_range: { outside_scenario_inputs: [] },
+    state_freshness: { freshness_status: 'STALE', state_sample_date: '2026-06-11', calendar_age_days: 45 },
+    warnings: {
+      state_extrapolation: [{ code: 'UNUSUAL_COMBINATION', message: 'Unusual combination.' }],
+      scenario_responsiveness: [{ code: 'UNSTABLE_WALK_FORWARD_RESPONSE_DIRECTIONS', message: 'Unstable direction.' }],
+    },
+  };
+  const yieldConfidence = {
+    ...sp500,
+    overall_research_confidence: 'VERY_LOW_RESEARCH_CONFIDENCE',
+    walk_forward_mae: 18,
+    warnings: {},
+  };
+  await page.route('**/api/scenario/run', route => route.fulfill({
+    json: { ...neutral, asset_confidence: { sp500, ten_year_yield_bps: yieldConfidence } },
+  }));
+  await page.getByRole('button', { name: 'RUN SCENARIO', exact: true }).click();
+
+  const sp500Button = page.getByRole('button', { name: 'S&P 500: Low research confidence' });
+  await expect(sp500Button).toHaveAttribute('aria-expanded', 'false');
+  await sp500Button.focus();
+  await page.keyboard.press('Enter');
+  const sp500Panel = page.getByRole('region', { name: 'S&P 500 research confidence' });
+  await expect(sp500Panel).toContainText('4.2 percentage points across 120 historical out-of-sample forecasts');
+  await expect(sp500Panel).toContainText('within their individual training ranges');
+  await expect(sp500Panel).toContainText('is unusual compared with the model’s training data');
+  await expect(sp500Panel).toContainText('Stale · 2026-06-11 · 45 days old');
+  await expect(sp500Panel).toContainText('opposite directions of impact');
+  await expect(sp500Panel).toContainText('no calibrated probability of correctness');
+  expect(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+
+  const yieldButton = page.getByRole('button', { name: '10Y Yield: Very low research confidence' });
+  await yieldButton.click();
+  await expect(sp500Button).toHaveAttribute('aria-expanded', 'false');
+  await expect(sp500Panel).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '10Y Yield research confidence' })).toContainText('18 bps');
+  await yieldButton.click();
+  await expect(yieldButton).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('confidence reads current-state projection diagnostics when available', async ({ page }) => {
+  await page.route('**/api/scenario/run', route => route.fulfill({
+    json: {
+      ...neutral,
+      projections: {
+        oil: {
+          confidence: {
+            overall_research_confidence: 'OUTSIDE_HISTORICAL_SUPPORT',
+            input_range: { outside_scenario_inputs: ['oil_price_change_pct'] },
+          },
+        },
+      },
+    },
+  }));
+  await page.getByRole('button', { name: 'RUN SCENARIO', exact: true }).click();
+  await page.getByRole('button', { name: 'Oil: Outside historical support' }).click();
+  await expect(page.getByRole('region', { name: 'Oil research confidence' }))
+    .toContainText('Shocks outside the training range: Oil Price Change.');
 });
 
 test('failed rerun retains the original assumptions', async ({ page }) => {

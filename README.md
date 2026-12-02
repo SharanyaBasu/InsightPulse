@@ -61,7 +61,7 @@ See [backend setup](backend/README.md) and [frontend setup](frontend/README.md).
 
 The Scenario Playground lets users explore how a set of hypothetical macroeconomic shocks could affect major assets and market sectors. On the `/scenario` page, adjust the macro inputs and select **Run Scenario**. Saving the inputs is optional: the run uses the values currently shown in the form, including unsaved changes.
 
-Results remain hidden until a scenario is run. Each run sends the eight inputs to `POST /api/scenario/run` and displays a scenario summary, regime and confidence label, projected asset moves, sector impacts, and an explanation of the principal drivers.
+Results remain hidden until a scenario is run. Each run sends the eight inputs to `POST /api/scenario/run` and displays a scenario summary, regime, projected asset moves, sector impacts, and an explanation of the principal drivers. Expand an asset’s research confidence to see its historical forecast performance, training input support, baseline freshness, and model warnings. These diagnostics provide qualitative limits on interpretation. Historical forecast errors cannot quantify uncertainty in the hypothetical impact.
 
 ### How the model works
 
@@ -98,8 +98,9 @@ Positive values represent increases or upside surprises; negative values represe
 | --- | --- |
 | `summary` | Short interpretation of the projected market environment |
 | `regime` | Regime associated with the bundled historical model state |
-| `confidence` | Qualitative confidence level for the scenario classification |
+| `confidence` | Legacy aggregate field retained for API compatibility |
 | `asset_deltas` | Projected changes for the S&P 500, NASDAQ, 10-year yield, DXY, gold, and oil |
+| `asset_confidence` | Same-run research confidence diagnostics keyed by asset |
 | `asset_contributions` | Same-run, per-input Ridge contribution decomposition for every asset result |
 | `sector_impacts` | Projected percentage impacts for technology, energy, financials, utilities, healthcare, and consumer discretionary |
 | `explanation` | Explanation of the model drivers and research limitations |

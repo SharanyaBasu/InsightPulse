@@ -10,6 +10,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { AssetConfidencePanel, AssetConfidenceToggle } from "../Scenario/AssetConfidence";
 
 const styles = {
   root: { fontFamily: "sans-serif", padding: "1.25rem 0" },
@@ -161,11 +162,13 @@ function ContributionPanel({ asset, details }) {
   );
 }
 
-export default function ScenarioDeltaCards({ assets, contributions = {} }) {
+export default function ScenarioDeltaCards({ assets, contributions = {}, assetConfidence }) {
   const [selectedKey, setSelectedKey] = useState(null);
+  const [confidenceKey, setConfidenceKey] = useState(null);
   if (!assets?.length) return null;
   const selectedAsset = assets.find((asset) => asset.key === selectedKey);
   const selectedDetails = selectedKey ? contributions?.[selectedKey] : null;
+  const confidenceAsset = assets.find((asset) => asset.key === confidenceKey);
 
   return (
     <div style={styles.root}>
@@ -192,10 +195,24 @@ export default function ScenarioDeltaCards({ assets, contributions = {} }) {
               >
                 Why this result?
               </button>
+              {assetConfidence && (
+                <AssetConfidenceToggle
+                  asset={a}
+                  diagnostics={assetConfidence[a.key]}
+                  expanded={confidenceKey === a.key}
+                  onClick={() => setConfidenceKey((current) => current === a.key ? null : a.key)}
+                />
+              )}
             </div>
           );
         })}
       </div>
+      {confidenceAsset && (
+        <AssetConfidencePanel
+          asset={confidenceAsset}
+          diagnostics={assetConfidence?.[confidenceKey]}
+        />
+      )}
       {selectedAsset && selectedDetails && (
         <ContributionPanel asset={selectedAsset} details={selectedDetails} />
       )}

@@ -67,6 +67,14 @@ def test_neutral_and_changed_scenarios_return_real_model_results(client):
     assert result['context'] == {**baseline['context'], 'neutral_inputs': False}
     assert result['context']['baseline_date'] == '2026-06-11'
     assert result['context']['horizon_trading_days'] == 21
+    assert 'research confidence' not in result['summary']
+    assert set(result['asset_confidence']) == set(result['asset_deltas'])
+    for asset, details in result['asset_confidence'].items():
+        assert details['walk_forward_mae'] >= 0
+        assert details['walk_forward_rows'] > 0
+        assert details['state_freshness']['state_sample_date'] == result['context']['baseline_date']
+        assert details['warnings']['model_performance']
+        assert details['walk_forward_mae'] == baseline['asset_confidence'][asset]['walk_forward_mae']
     for asset, details in result['asset_contributions'].items():
         assert len(details['contributions']) == 8
         assert details['reconciliation_error'] <= details['reconciliation_tolerance']
@@ -75,6 +83,15 @@ def test_neutral_and_changed_scenarios_return_real_model_results(client):
         oil = next(row for row in details['contributions'] if row['input_key'] == 'oil_change_pct')
         assert oil['submitted_value'] == 25
         assert oil['input_unit'] == 'percent'
+
+
+def test_research_confidence_uses_shocks_from_the_displayed_run(client):
+    response = client.post('/api/scenario/run', json={'vix_change_points': 100})
+    assert response.status_code == 200, response.text
+    confidence = response.json()['asset_confidence']
+    for details in confidence.values():
+        assert details['overall_research_confidence'] == 'OUTSIDE_HISTORICAL_SUPPORT'
+        assert 'vix_change_points' in details['input_range']['outside_scenario_inputs']
 
 
 def test_mixed_shock_contributions_include_positive_and_negative_associations(client):
