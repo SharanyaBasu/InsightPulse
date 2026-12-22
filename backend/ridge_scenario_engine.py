@@ -74,6 +74,32 @@ SECTOR_TARGETS = (
     "consumer_discretionary",
 )
 
+API_INPUT_METADATA = {
+    "fed_funds_change_bps": ("Fed Funds Rate Change", "basis points"),
+    "cpi_surprise_pct": ("CPI Surprise", "percentage points"),
+    "oil_change_pct": ("Oil Price Change", "percent"),
+    "gdp_surprise_pct": ("GDP Growth Surprise", "percentage points"),
+    "unemployment_change_pct": ("Unemployment Change", "percentage points"),
+    "pmi_change": ("PMI Change", "index points"),
+    "dxy_change_pct": ("DXY Change", "percent"),
+    "vix_change_points": ("VIX Change", "index points"),
+}
+
+TARGET_LABELS = {
+    "sp500": "S&P 500",
+    "nasdaq": "NASDAQ",
+    "ten_year_yield_bps": "10Y Yield",
+    "dxy": "DXY",
+    "gold": "Gold",
+    "oil": "Oil",
+    "technology": "Technology",
+    "energy": "Energy",
+    "financials": "Financials",
+    "utilities": "Utilities",
+    "healthcare": "Healthcare",
+    "consumer_discretionary": "Consumer Discretionary",
+}
+
 # Map research overall_research_confidence -> API ConfidenceLevel
 _RESEARCH_CONFIDENCE_TO_API = {
     "OUTSIDE_HISTORICAL_SUPPORT": "Low",
@@ -320,6 +346,11 @@ def adapt_research_result(research_result: dict[str, Any], state_metadata: dict[
             "effect_type": "incremental_vs_baseline",
             "neutral_inputs": neutral,
         },
+        "calculation_details": _calculation_details(
+            research_result,
+            submitted_inputs or {},
+        ),
+        "warnings": _state_warnings(research_result),
         "summary": summary,
         "regime": regime,
         "confidence": confidence,
