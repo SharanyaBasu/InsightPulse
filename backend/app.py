@@ -80,7 +80,7 @@ async def request_validation_error_handler(request, exc):
 
 
 # --- LIVE MARKET SNAPSHOT ---
-@app.get("/api/market-data", tags=["Live"])
+@app.get("/api/market-data", tags=["Live"], dependencies=[Depends(require_operator)])
 def market_data():
     """Fetches the latest live market snapshot (SP500, NASDAQ, Gold, USD Index)"""
     df = get_market_data()
@@ -235,7 +235,7 @@ def _get_or_compute_today_market_state(db: Session, run_ingestion: bool) -> dict
     return market_state
 
 
-@app.get("/api/compute/daily")
+@app.get("/api/compute/daily", dependencies=[Depends(require_operator)])
 def compute_daily(skip_ingestion: bool = False):
     """Queue the same refresh job the scheduler uses and return the saved snapshot."""
 
@@ -365,8 +365,10 @@ def _public_summary(db: Session) -> dict:
 
 
 @app.get("/api/summary/daily")
-def summary_daily(refresh_data: bool = False):
+def summary_daily(refresh_data: bool = False, x_admin_token: str | None = Header(default=None)):
     """Generate once per day from stored evidence; reject overlapping work promptly."""
+    if refresh_data and not _operator_authorized(x_admin_token):
+        raise HTTPException(status_code=404, detail="Not found")
     if not refresh_data:
         try:
             with SessionLocal() as cached_db:
@@ -418,7 +420,7 @@ def summary_daily(refresh_data: bool = False):
         payload.setdefault("refresh", {})["in_progress"] = True
     return payload
 
-@app.get("/debug/market_state")
+@app.get("/debug/market_state", dependencies=[Depends(require_operator)])
 def debug_market_state():
     db = SessionLocal()
     rows = db.query(MarketState).all()
@@ -432,7 +434,7 @@ def debug_market_state():
         for r in rows
     ]
 
-@app.get("/debug/summary")
+@app.get("/debug/summary", dependencies=[Depends(require_operator)])
 def debug_summary():
     db = SessionLocal()
     rows = db.query(MarketSummary).all()
