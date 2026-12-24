@@ -49,7 +49,8 @@ def test_refresh_request_returns_the_saved_snapshot_without_running_it(monkeypat
     called = []
     monkeypatch.setattr(refresh_service, "start_refresh", lambda trigger, perform: called.append(trigger) or True)
 
-    payload = app.summary_daily(refresh_data=True)
+    monkeypatch.setenv("ADMIN_TOKEN", "operator")
+    payload = app.summary_daily(refresh_data=True, x_admin_token="operator")
 
     assert payload["headline"] == "Kept"
     assert payload["refresh"]["in_progress"] is True
@@ -65,7 +66,8 @@ def test_failed_refresh_keeps_the_snapshot_and_records_the_error(monkeypatch):
     payload = app.summary_daily()
 
     assert payload["headline"] == "Kept"
-    assert payload["refresh"]["last_error"] == "yahoo down"
+    assert payload["refresh"]["last_error"]
+    assert "yahoo down" not in payload["refresh"]["last_error"]
     assert payload["refresh"]["last_success_at"] is None
     saved = sessions().query(MarketSummary).one()
     assert saved.summary["headline"] == "Kept"
@@ -116,3 +118,42 @@ def test_refresh_is_due_only_after_the_interval():
     assert refresh_is_due(None, "2026-11-11T18:00:00Z", 60) is True
     assert refresh_is_due("2026-11-11T18:00:00Z", "2026-11-11T18:00:30Z", 60) is False
     assert refresh_is_due("2026-11-11T18:00:00Z", "2026-11-11T18:01:00Z", 60) is True
+
+
+def test_actions_worker_records_success_and_skips_manual_overlap(monkeypatch):
+    sessions = _bind(monkeypatch)
+    refresh_service.ensure_refresh_tables()
+    calls = []
+
+    def run(*, scheduled):
+        assert scheduled
+        refresh_service.execute_refresh("manual", lambda: calls.append("duplicate"))
+        calls.append("scheduled")
+        return {"status": "SUCCESS", "freshness": {"components": {
+            "market_summary": {"generated_on": "2026-11-11"},
+            "market_data": {"observed_on": "2026-11-10"},
+        }}}, 0
+
+    assert refresh_service.run_scheduled_dashboard(run, scheduled=True)[1] == 0
+    assert calls == ["scheduled"]
+    with sessions() as db:
+        result = refresh_service.refresh_status(db)
+        assert result["observations_latest"] == "2026-11-10"
+        assert result["last_success_at"]
+        assert not result["in_progress"]
+
+
+def test_actions_failure_is_sanitized_and_releases_lock(monkeypatch):
+    import pytest
+    sessions = _bind(monkeypatch)
+    refresh_service.ensure_refresh_tables()
+
+    def fail(**kwargs):
+        raise RuntimeError("synthetic-token")
+
+    with pytest.raises(RuntimeError):
+        refresh_service.run_scheduled_dashboard(fail, scheduled=True)
+    with sessions() as db:
+        result = refresh_service.refresh_status(db)
+        assert result["last_error"] and "synthetic-token" not in result["last_error"]
+        assert not result["in_progress"]

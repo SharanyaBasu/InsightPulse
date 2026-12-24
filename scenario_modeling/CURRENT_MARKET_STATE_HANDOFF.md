@@ -1,3 +1,5 @@
+> Release integration update. The workflow requires the repository variable `SCENARIO_REFRESH_ENABLED` set to `true` for both scheduled and manual runs.
+
 # Ridge v1: serving scenarios with a refreshed market state
 
 ## Quick start

@@ -156,11 +156,6 @@ function MoodStrip({ mood, evidence }) {
       : label === "bearish"
         ? "var(--red)"
         : "var(--amber)";
-  const prob =
-    mood.probability != null
-      ? `${Math.round(mood.probability * 100)}%`
-      : null;
-
   return (
     <div
       style={{
@@ -179,9 +174,7 @@ function MoodStrip({ mood, evidence }) {
         5D Mood
       </span>
       <span style={{ color, fontWeight: 700 }}>{label}</span>
-      {prob && (
-        <span style={{ color: "var(--text-soft)" }}>confidence {prob}</span>
-      )}
+      <span className="muted">Qualitative signal</span>
       {mood.drivers?.length > 0 && (
         <div style={{ flex: "1 1 100%" }}>
           {mood.drivers.map((driver, index) => (

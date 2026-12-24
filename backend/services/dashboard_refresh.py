@@ -152,8 +152,8 @@ def run_dashboard(*, now=None, scheduled=False, check_only=False, session_factor
             "market_data": data_fetcher.get_market_data, "macro_data": data_fetcher.get_macro_data,
             "equity_quotes": data_fetcher.get_equity_quotes, "crypto_quotes": data_fetcher.get_crypto_quotes,
             "calculated_metrics": data_fetcher.get_calculated_metrics,
-            "market_state": lambda: app.compute_daily(skip_ingestion=True),
-            "market_summary": lambda: app.summary_daily(refresh_data=False),
+            "market_state": app.rebuild_stored_state,
+            "market_summary": app.publish_stored_summary,
         }
     results, changed, failed = {}, False, False
     def execute(name):

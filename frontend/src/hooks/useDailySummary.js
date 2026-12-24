@@ -20,15 +20,14 @@ export default function useDailySummary() {
   const pollTimer = useRef(null);
   const hasSummary = useRef(false);
 
-  const fetchSummary = useCallback(async (enqueue = false) => {
+  const fetchSummary = useCallback(async () => {
     if (activeRequest.current) return;
     const controller = new AbortController();
     activeRequest.current = controller;
-    if (enqueue) setPending(true);
+    if (hasSummary.current) setPending(true);
     if (!hasSummary.current) setLoading(true);
     try {
       const { data } = await axios.get("/api/summary/daily", {
-        params: enqueue ? { refresh_data: true } : undefined,
         signal: controller.signal,
         timeout: REQUEST_TIMEOUT,
       });
@@ -43,7 +42,7 @@ export default function useDailySummary() {
       if (data.refresh?.in_progress) {
         pollTimer.current = setTimeout(() => {
           pollTimer.current = null;
-          fetchSummary(false);
+          fetchSummary();
         }, POLL_INTERVAL);
       }
     } catch (err) {
@@ -62,8 +61,8 @@ export default function useDailySummary() {
   }, []);
 
   useEffect(() => {
-    fetchSummary(false);
-    const id = setInterval(() => fetchSummary(false), REFRESH_INTERVAL);
+    fetchSummary();
+    const id = setInterval(() => fetchSummary(), REFRESH_INTERVAL);
     return () => {
       clearInterval(id);
       if (pollTimer.current) clearTimeout(pollTimer.current);
@@ -72,6 +71,6 @@ export default function useDailySummary() {
     };
   }, [fetchSummary]);
 
-  const refresh = useCallback(() => fetchSummary(true), [fetchSummary]);
+  const refresh = useCallback(() => fetchSummary(), [fetchSummary]);
   return { summary, loading, pending, error, refresh };
 }

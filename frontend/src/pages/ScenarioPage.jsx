@@ -1,3 +1,4 @@
+import RunLibrary from "../components/Scenario/RunLibrary";
 import PageHeader from "../components/Terminal/PageHeader";
 import MacroInputPanel from "../components/Macro/MacroInputPanel";
 import TerminalPanel from "../components/Terminal/TerminalPanel";
@@ -115,6 +116,7 @@ export default function ScenarioPage() {
     <div>
       <PageHeader eyebrow="Scenario analysis" title="Scenario Playground" description='Test "what if" macro scenarios. Adjust the inputs, run a scenario, and review the projected market impact.' />
 
+      <RunLibrary key={lastRunAt?.toISOString() || "new"} />
       <div className="scenario-grid">
         <TerminalPanel title="Input Panel">
           <MacroInputPanel embedded />
@@ -135,9 +137,13 @@ export default function ScenarioPage() {
               <div style={{ fontSize: "0.78rem", lineHeight: 1.6, marginBottom: "0.75rem" }}>
                 {scenarioResult.context && (
                   <div style={{ padding: "0.65rem", border: "1px solid var(--panel-border)", marginBottom: "0.5rem" }}>
-                    <strong>Historical baseline: {scenarioResult.context.baseline_date}</strong><br />
+                    <strong>{scenarioResult.state ? "Market baseline" : "Historical baseline"}: {scenarioResult.context.baseline_date}</strong><br />
                     Horizon: {scenarioResult.context.horizon_trading_days} trading days.<br />
-                    Values show additional impact relative to baseline, using historical—not live—market conditions.
+                    Values show the additional impact relative to the baseline forecast.
+                    {scenarioResult.state && <div>
+                      Information cutoff {scenarioResult.state.information_cutoff_at} · {scenarioResult.state.completed_session_lag} completed sessions behind · Refreshed {scenarioResult.state.refreshed_at}
+                      {scenarioResult.state.warnings?.map((item,i) => <p key={i} style={{color:"var(--amber)"}}>{item.message || item.code}</p>)}
+                    </div>}
                   </div>
                 )}
                 <HistoricalStateWarnings warnings={scenarioResult.warnings} />

@@ -189,8 +189,8 @@ test('failed rerun retains the original assumptions', async ({ page }) => {
   await page.getByRole('button', { name: 'RUN SCENARIO', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Latest run failed');
   await expect(page.getByRole('heading', { name: 'S&P 500 model contributions' })).toBeVisible();
-  await page.getByText(/Displayed run:/).click();
-  await expect(page.getByText('Oil Price Change: 0 %', { exact: true })).toBeVisible();
+  await page.getByText('Calculation details', { exact: true }).click();
+  await expect(page.locator('.calculation-details__inputs > div').filter({hasText:'Oil Price Change'}).getByText('0.00 %', {exact:true})).toBeVisible();
 });
 
 test('mixed model contributions render on both sides of zero', async ({ page }) => {
@@ -348,6 +348,7 @@ test('changed scenario submits every input in canonical units and replaces neutr
   await expect(page.getByRole('heading', { name: 'Oil model contributions' })).toBeVisible();
   await expect(page.getByLabel('Oil contribution values').getByText('+12.34 %', { exact: true })).toBeVisible();
   await expect(page.getByText(/Contribution sum:/)).toBeVisible();
-  await page.getByText(/Displayed run:/).click();
-  await expect(page.getByText('Oil Price Change: 25 %', { exact: true })).toBeVisible();
+  await page.getByText('Calculation details', { exact: true }).click();
+  await expect(page.locator('.calculation-details__inputs')).toContainText('25.00 %');
+  await expect(page.locator('.calculation-details__table')).toContainText('13.34 %');
 });

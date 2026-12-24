@@ -6,6 +6,7 @@ export function normalizeComparison(rows, keys) {
   return shared.map(row => Object.fromEntries([["date", row.date], ...keys.map(key => [key, (row[key] / shared[0][key] - 1) * 100])]));
 }
 export function assetUnit(key) {
+  if (key === "slope_2s10s") return "bps";
   if (["irx", "fvx", "tnx", "dgs10", "dgs2"].includes(key)) return "% yield";
   if (["sp500", "nasdaq", "vix", "usd_index"].includes(key)) return "index points";
   if (["eurusd", "gbpusd", "audusd"].includes(key)) return "USD per unit";

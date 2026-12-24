@@ -3,12 +3,13 @@ import { test, expect } from '@playwright/test';
 const overview = { market_cards: [], sentiment: {}, macro: { cpi: { value: 300 }, unemployment: { value: 4 }, policy_rate: { value: 5 } } };
 
 test('summary errors are visible, retry recovers, and failed refresh keeps the previous summary', async ({ page }) => {
-  let fail = true;
+  let fail = true, backgroundFailed = false;
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/overview')) return route.fulfill({ json: overview });
     if (url.pathname.endsWith('/summary/daily')) {
-      if (fail && url.searchParams.get('refresh_data') !== 'true') {
+      expect(url.searchParams.has('refresh_data')).toBe(false);
+      if (fail) {
         return route.fulfill({ status: 503, json: { detail: 'Saved snapshot is unavailable.' } });
       }
       return route.fulfill({
@@ -16,7 +17,7 @@ test('summary errors are visible, retry recovers, and failed refresh keeps the p
           headline: 'Evidence-backed test headline',
           validation: { status: 'verified' },
           data_as_of: { oldest: '2026-09-01', latest: '2026-10-09' },
-          refresh: url.searchParams.get('refresh_data') === 'true'
+          refresh: backgroundFailed
             ? { in_progress: false, last_error: 'Provider download failed.', last_success_at: '2026-11-03T18:00:00Z' }
             : { in_progress: false, last_success_at: '2026-11-03T18:00:00Z' },
         },
@@ -31,6 +32,7 @@ test('summary errors are visible, retry recovers, and failed refresh keeps the p
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page.getByText('Evidence-backed test headline')).toBeVisible();
   await expect(page.getByText('Underlying observations: 2026-09-01 – 2026-10-09')).toBeVisible();
+  backgroundFailed = true;
   await page.getByRole('button', { name: 'REFRESH', exact: true }).click();
   await expect(page.getByText(/Provider download failed/)).toBeVisible();
   await expect(page.getByText('Showing the last saved snapshot.')).toBeVisible();

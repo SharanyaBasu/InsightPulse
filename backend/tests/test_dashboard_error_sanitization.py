@@ -112,8 +112,9 @@ def test_overview_and_compute_errors_are_sanitized_without_changing_success_shap
         app.api_overview()
     assert SECRET not in str(error.value)
     monkeypatch.setattr(app, "INGESTION_STEPS", (("equity_quotes", Mock(side_effect=RuntimeError(RAW))),))
-    result = app.compute_daily()
-    assert set(result) == {"error"} and SECRET not in result["error"] + caplog.text
+    with pytest.raises(DashboardDataError) as failed:
+        app._perform_refresh()
+    assert SECRET not in str(failed.value) + caplog.text
     monkeypatch.setattr(app, "build_overview_snapshot", lambda **kw: {"cards": [], "as_of": "2026-01-01"})
     assert json.loads(app.api_overview().body) == {"cards": [], "as_of": "2026-01-01"}
 
@@ -136,7 +137,7 @@ def test_summary_cache_database_error_is_sanitized(monkeypatch):
     with pytest.raises(HTTPException) as error:
         app.summary_daily()
     assert error.value.status_code == 503 and SECRET not in error.value.detail
-    assert error.value.__suppress_context__ and not app._summary_lock.locked()
+    assert error.value.__suppress_context__
 
 
 def test_semantic_verifier_failure_does_not_print_credentials(monkeypatch, capsys):
@@ -167,15 +168,15 @@ async def check():
              patch.object(app, "SessionLocal", Mock(side_effect=RuntimeError(secret))), \
              patch.object(app, "INGESTION_STEPS", (("equity_quotes", Mock(side_effect=RuntimeError(secret))),)):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app, raise_app_exceptions=False), base_url="http://isolated") as client:
-                for path, code, key in (("/api/market-data",503,"detail"), ("/api/overview",503,"detail"), ("/api/compute/daily",200,"error"), ("/api/summary/daily",503,"detail")):
-                    response = await client.get(path)
+                for path, code, key in (("/api/market-data",503,"detail"), ("/api/overview",503,"detail"), ("/api/compute/daily",503,"detail"), ("/api/summary/daily",503,"detail")):
+                    response = await client.get(path, headers={"X-Admin-Token":"test-only"})
                     assert response.status_code == code, response.text
                     assert set(response.json()) == {key} and secret not in response.text
         frame = pd.DataFrame({key:[1.0,2.0] for key in ("SP500","NASDAQ","Gold","USD_Index")})
         with patch.object(Engine, "connect", forbidden), patch.object(app, "get_market_data", lambda:frame), \
              patch.object(app, "build_overview_snapshot", lambda **kw:{"cards":[]}):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app), base_url="http://isolated") as client:
-                market = await client.get("/api/market-data")
+                market = await client.get("/api/market-data", headers={"X-Admin-Token":"test-only"})
                 overview = await client.get("/api/overview")
                 assert market.status_code == overview.status_code == 200
                 assert set(market.json()) == {"latest","sentiment","score"}
@@ -184,7 +185,7 @@ async def check():
 asyncio.run(check())
 '''
     result = subprocess.run([sys.executable, "-B", "-c", script], cwd=Path(__file__).resolve().parents[1],
-        env=dict(os.environ, PYTHON_DOTENV_DISABLED="1", DATABASE_URL="sqlite://", PYTHONDONTWRITEBYTECODE="1"),
+        env=dict(os.environ, ADMIN_TOKEN="test-only", PYTHON_DOTENV_DISABLED="1", DATABASE_URL="sqlite://", PYTHONDONTWRITEBYTECODE="1"),
         capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "6 HTTP dashboard error/success checks passed" in result.stdout

@@ -86,6 +86,30 @@ jobs:
           scenario_modeling.tests.test_current_state_timing
           scenario_modeling.tests.test_historical_state_parity
           scenario_modeling.tests.test_state_features.StateFeatureUnitTests
+      - name: Check performance tables against the frozen research report
+        run: |
+          python -m scenario_modeling.export_performance
+          git diff --exit-code -- frontend/src/context/validation-v1.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Run the real UI, API and Ridge journey on a disposable snapshot
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+          cd ../backend
+          python -m scripts.offline_preview &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --fail --silent --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8139/api/health
+          cd ../frontend
+          node scripts/journey.mjs
+      - name: Build the production image
+        run: docker build --tag insightpulse:${{ github.sha }} .
       - name: Save backend and model results
         if: always()
         uses: actions/upload-artifact@v4

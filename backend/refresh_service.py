@@ -12,12 +12,13 @@ from sqlalchemy.exc import IntegrityError
 
 from db import SessionLocal
 from models import RefreshJob, RefreshLock
+from services.dashboard_errors import safe_error
 
 logger = logging.getLogger(__name__)
 
 LOCK_NAME = "daily_refresh"
 LOCK_TTL_SECONDS = 20 * 60
-_workers: list[Thread] = []
+
 
 
 def _now() -> str:
@@ -40,6 +41,8 @@ def ensure_refresh_tables() -> None:
         bind = session.get_bind()
     finally:
         session.close()
+    if bind.dialect.name != "sqlite":
+        return
     RefreshLock.__table__.create(bind=bind, checkfirst=True)
     RefreshJob.__table__.create(bind=bind, checkfirst=True)
 
@@ -71,16 +74,13 @@ def _mark_stale_jobs(db, now: str) -> None:
 def acquire_refresh_lock(owner: str) -> bool:
     """Claim the shared refresh lock, or return False when another process holds it."""
 
-    ensure_refresh_tables()
     now = _now()
     db = SessionLocal()
     try:
-        row = db.query(RefreshLock).filter(RefreshLock.name == LOCK_NAME).one_or_none()
-        if row is not None and row.expires_at > now:
-            return False
-        if row is not None:
-            db.delete(row)
-            db.commit()
+        # Expire only the stale lease, never a replacement held by a new worker.
+        db.query(RefreshLock).filter(
+            RefreshLock.name == LOCK_NAME, RefreshLock.expires_at <= now
+        ).delete(synchronize_session=False)
         db.add(RefreshLock(
             name=LOCK_NAME,
             owner=owner,
@@ -117,7 +117,6 @@ def refresh_status(db) -> dict:
     """Describe the latest refresh without starting one."""
 
     try:
-        ensure_refresh_tables()
         now = _now()
         lock = db.query(RefreshLock).filter(RefreshLock.name == LOCK_NAME).one_or_none()
         success = (
@@ -183,6 +182,7 @@ def _finish_job(job_id: int, status: str, **fields) -> None:
 def execute_refresh(trigger: str, perform) -> None:
     """Run one refresh if this process can claim the shared lock."""
 
+    ensure_refresh_tables()
     owner = f"{os.getpid()}-{uuid4().hex}"
     if not acquire_refresh_lock(owner):
         return
@@ -198,9 +198,9 @@ def execute_refresh(trigger: str, perform) -> None:
             error_message=None,
         )
     except Exception as exc:
-        logger.exception("Refresh failed")
+        logger.error("Refresh failed: %s", safe_error(exc))
         if job_id is not None:
-            _finish_job(job_id, "failed", error_message=str(exc)[:500])
+            _finish_job(job_id, "failed", error_message=str(safe_error(exc)))
     finally:
         release_refresh_lock(owner)
 
@@ -217,7 +217,6 @@ def start_refresh(trigger: str, perform) -> bool:
         daemon=True,
     )
     worker.start()
-    _workers.append(worker)
     return True
 
 
@@ -227,32 +226,6 @@ def refresh_in_progress() -> bool:
     db = SessionLocal()
     try:
         return refresh_status(db)["in_progress"]
-    finally:
-        db.close()
-
-
-def stop_process_refresh() -> None:
-    """Release this process's lock when the server shuts down so the next process can run."""
-
-    prefix = f"{os.getpid()}-"
-    db = SessionLocal()
-    try:
-        now = _now()
-        db.query(RefreshJob).filter(
-            RefreshJob.status == "running",
-            RefreshJob.owner.startswith(prefix),
-        ).update(
-            {
-                "status": "failed",
-                "finished_at": now,
-                "error_message": "Refresh stopped before it finished.",
-            },
-            synchronize_session=False,
-        )
-        db.query(RefreshLock).filter(RefreshLock.owner.startswith(prefix)).delete(synchronize_session=False)
-        db.commit()
-    except Exception:
-        db.rollback()
     finally:
         db.close()
 
@@ -274,6 +247,32 @@ def scheduler_loop(stop: Event, perform) -> None:
             if refresh_is_due(status.get("last_success_at"), _now(), interval):
                 start_refresh("schedule", perform)
         except Exception:
-            logger.exception("Scheduled refresh could not start")
+            logger.error("Scheduled refresh could not start")
         if stop.wait(interval):
             return
+
+def run_scheduled_dashboard(run, *, scheduled):
+    """Coordinate the Actions worker with manual refreshes and record its outcome."""
+    owner = f"actions-{uuid4().hex}"
+    if not acquire_refresh_lock(owner):
+        return {"status": "SKIPPED_BUSY"}, 0
+    job_id = None
+    try:
+        job_id = _start_job("actions", owner)
+        receipt, code = run(scheduled=scheduled)
+        if code:
+            _finish_job(job_id, "failed", error_message="Scheduled dashboard refresh needs attention.")
+        elif receipt["status"] == "SUCCESS":
+            components = receipt["freshness"]["components"]
+            _finish_job(job_id, "succeeded",
+                        summary_date=components["market_summary"]["generated_on"],
+                        observations_latest=components["market_data"].get("observed_on"))
+        else:
+            _finish_job(job_id, "skipped")
+        return receipt, code
+    except Exception as exc:
+        if job_id is not None:
+            _finish_job(job_id, "failed", error_message=str(safe_error(exc)))
+        raise
+    finally:
+        release_refresh_lock(owner)

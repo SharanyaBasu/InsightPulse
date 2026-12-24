@@ -62,9 +62,12 @@ def test_operator_token_opens_debug_and_compute(client, monkeypatch):
     headers = {'X-Admin-Token': 'secret'}
     assert client.get('/debug/market_state', headers=headers).status_code == 200
     assert client.get('/debug/summary', headers=headers).json() == []
+    enqueue = Mock(return_value=True)
+    monkeypatch.setattr(app.refresh_service, 'start_refresh', enqueue)
     response = client.get('/api/compute/daily', headers=headers)
     assert response.status_code == 200
-    assert response.json()['market_state']['as_of'] == '2026-11-25'
+    assert response.json()['refresh']['in_progress']
+    enqueue.assert_called_once_with('manual', app._perform_refresh)
 
 
 def test_operator_token_opens_live_market_download(client, monkeypatch):

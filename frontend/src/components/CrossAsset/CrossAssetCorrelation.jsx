@@ -140,9 +140,13 @@ function AssetSelect({ id, label, value, onChange, assets, disabledValue }) {
 }
 
 export default function CrossAssetCorrelation({ history }) {
-  const [period, setPeriod] = useState(63);
-  const [selectedA, setSelectedA] = useState("sp500");
-  const [selectedB, setSelectedB] = useState("gold");
+  const params = new URLSearchParams(window.location.search);
+  const symbol = params.get("asset") || "sp500";
+  const requested = Number(params.get("period") ?? 63);
+  const [period, setPeriod] = useState([0,21,63,252].includes(requested) ? requested : 63);
+  const includeStart = params.get("start") === "previous";
+  const [selectedA, setSelectedA] = useState(symbol);
+  const [selectedB, setSelectedB] = useState(symbol === "sp500" ? "gold" : "sp500");
 
   const assets = useMemo(() => {
     if (!Array.isArray(history)) return [];
@@ -181,7 +185,7 @@ export default function CrossAssetCorrelation({ history }) {
 
     const overlapping = history
       .filter((row) => isFiniteNumber(row?.[assetAKey]) && isFiniteNumber(row?.[assetBKey]) && Number(row[assetAKey]) > 0 && Number(row[assetBKey]) > 0)
-      .slice(period ? -period : 0)
+      .slice(period ? -period - Number(includeStart) : 0)
       .map((row) => ({
         date: row.date,
         assetARaw: Number(row[assetAKey]),
@@ -216,7 +220,7 @@ export default function CrossAssetCorrelation({ history }) {
       changeB: data.at(-1).assetBIndexed - 100,
       sessionCount: overlapping.length,
     };
-  }, [assetAKey, assetBKey, history, period]);
+  }, [assetAKey, assetBKey, history, period, includeStart]);
 
   if (assets.length < 2) {
     return (

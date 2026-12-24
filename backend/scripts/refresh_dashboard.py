@@ -15,7 +15,11 @@ def main(argv=None):
             print(json.dumps(dict(status="FAILED", code="POSTGRES_REQUIRED")))
             return 1
         from services.dashboard_refresh import run_dashboard
-        receipt, code = run_dashboard(scheduled=args.scheduled, check_only=args.check_only)
+        if args.check_only:
+            receipt, code = run_dashboard(check_only=True)
+        else:
+            from refresh_service import run_scheduled_dashboard
+            receipt, code = run_scheduled_dashboard(run_dashboard, scheduled=args.scheduled)
         print(json.dumps(receipt, allow_nan=False))
         if code:
             print("::error::Dashboard maintenance needs attention. Review the sanitized operation codes and stored observation dates.")

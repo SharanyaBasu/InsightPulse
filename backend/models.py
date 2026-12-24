@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, CheckConstraint, Identity, Index, Column, Integer, Float, Date, JSON, String
+from sqlalchemy import BigInteger, CheckConstraint, Identity, Index, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import Column, Date, DateTime, Float, Integer, String, Text
 from db import Base
@@ -193,3 +193,28 @@ Index("scenario_state_latest", ScenarioMarketStateSnapshot.model_version,
       ScenarioMarketStateSnapshot.snapshot_schema_version, ScenarioMarketStateSnapshot.feature_schema_id,
       ScenarioMarketStateSnapshot.information_cutoff_at.desc(),
       ScenarioMarketStateSnapshot.refreshed_at.desc(), ScenarioMarketStateSnapshot.snapshot_id.desc())
+
+
+class RefreshLock(Base):
+    """Single-row lock so only one server process runs a refresh at a time."""
+
+    __tablename__ = "refresh_locks"
+    name = Column(String, primary_key=True)
+    owner = Column(String, nullable=False)
+    acquired_at = Column(String, nullable=False)
+    expires_at = Column(String, nullable=False)
+
+
+class RefreshJob(Base):
+    """One ingestion-and-summary attempt, including failures that kept the prior snapshot."""
+
+    __tablename__ = "refresh_jobs"
+    id = Column(Integer, primary_key=True)
+    status = Column(String, nullable=False)
+    trigger = Column(String, nullable=False)
+    owner = Column(String)
+    started_at = Column(String, nullable=False)
+    finished_at = Column(String)
+    error_message = Column(Text)
+    summary_date = Column(String)
+    observations_latest = Column(String)

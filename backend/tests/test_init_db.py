@@ -27,7 +27,10 @@ def test_postgres_bootstrap_excludes_migration_owned_snapshot_table():
     ddl = "\n".join(statements)
     assert "scenario_market_state_snapshots" not in ddl
     assert "source_observations" not in ddl
+    assert "refresh_jobs" not in ddl and "refresh_locks" not in ddl
     for table in Base.metadata.sorted_tables:
+        if table.name in {"refresh_jobs", "refresh_locks"}:
+            continue
         if table not in {ScenarioMarketStateSnapshot.__table__, SourceObservation.__table__}:
             assert f"CREATE TABLE {table.name} " in ddl
 
@@ -39,6 +42,7 @@ def test_sqlite_bootstrap_preserves_all_legacy_tables_and_is_repeatable():
         init_db.initialize_database(engine)
         expected = set(Base.metadata.tables) - {ScenarioMarketStateSnapshot.__tablename__}
         assert set(inspect(engine).get_table_names()) == expected
-        assert len(expected) == 9
+        assert {"refresh_jobs", "refresh_locks"} <= expected
+        assert len(expected) == 11
     finally:
         engine.dispose()

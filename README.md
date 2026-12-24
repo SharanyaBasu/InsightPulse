@@ -1,5 +1,11 @@
 # InsightPulse
 
+Explore market data, test eight macro assumptions and inspect Ridge projections across six assets and six sectors. The [release guide](RELEASE.md) covers the offline preview, saved runs, model performance, comparison, refresh workers and deployment.
+
+[Watch the two-minute walkthrough](docs/InsightPulse-walkthrough.mp4) · [Dashboard](docs/screenshots/dashboard.png) · [Scenario](docs/screenshots/scenario.png) · [Drivers](docs/screenshots/drivers.png) · [Comparison](docs/screenshots/comparison.png) · [Performance](docs/screenshots/performance.png)
+
+The walkthrough and screenshots use an archived dashboard and a July 2024 scenario fixture.
+
 ## Teammate setup
 
 Use `main` after the implementation PR is merged, or its reviewed branch during
@@ -24,8 +30,7 @@ python -m scenario_modeling.install_bundle
 python -m scenario_modeling.run_bundle_smoke_test --bundle scenario_modeling/artifacts/scenario_playground_ridge/v1.0.0 --forbid-training-data
 ```
 
-`init_db.py` creates legacy tables only; it deliberately excludes the protected
-scenario snapshot table and, on PostgreSQL, `source_observations`. The latter
+`init_db.py` excludes the protected scenario snapshot table. On PostgreSQL, use the separate migrations for [refresh records](backend/migrations/003_refresh_jobs.sql) and `source_observations`. The latter
 requires `python -m scripts.migrate_source_observations --check` from `backend/`;
 see `backend/DASHBOARD_RESTORATION_REPORT.md` for the reviewed migration and
 restoration evidence. For Scenario Playground PostgreSQL setup, run
@@ -118,13 +123,15 @@ Positive values represent increases or upside surprises; negative values represe
 | --- | --- |
 | `summary` | Short interpretation of the projected market environment |
 | `regime` | Regime associated with the validated stored model state |
-| `confidence` | Qualitative confidence level for the scenario classification |
+| `confidence` | Legacy aggregate field retained for compatibility |
 | `asset_deltas` | Projected changes for the S&P 500, NASDAQ, 10-year yield, DXY, gold, and oil |
 | `asset_confidence` | Same-run research confidence diagnostics keyed by asset |
 | `asset_contributions` | Same-run, per-input Ridge contribution decomposition for every asset result |
 | `sector_impacts` | Projected percentage impacts for technology, energy, financials, utilities, healthcare, and consumer discretionary |
 | `explanation` | Explanation of the model drivers and research limitations |
 | `context` | Baseline date, horizon, effect type and neutral-input indicator |
+| `calculation_details` | Submitted inputs, model identity and twelve unrounded calculations |
+| `warnings` | Deduplicated model freshness warnings |
 | `state` | Stored snapshot ID, dates, age, session lag and source warnings |
 | `projections` | All 12 targets' unrounded baseline, scenario and increment, with units, confidence, warnings and drivers |
 

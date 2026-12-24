@@ -68,5 +68,3 @@ def test_expired_generation_budget_makes_no_provider_call(monkeypatch):
         model.assert_not_called()
     finally:
         llm_summary._GENERATION_DEADLINE.reset(token)
-
-

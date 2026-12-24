@@ -304,6 +304,7 @@ def test_workflow_structure_dependencies_and_secret_mapping():
     assert workflow["concurrency"] == {"group": "scenario-state-refresh", "cancel-in-progress": "false"}
     job = workflow["jobs"]["refresh"]
     assert "github.event.repository.default_branch" in job["if"]
+    assert "vars.SCENARIO_REFRESH_ENABLED == 'true'" in job["if"]
     assert job["timeout-minutes"] == "12"
     assert job["env"]["PYTHON_DOTENV_DISABLED"] == "1"
     steps = job["steps"]

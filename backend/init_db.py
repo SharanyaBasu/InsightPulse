@@ -1,5 +1,5 @@
 from db import Base, engine
-from models import ScenarioMarketStateSnapshot, SourceObservation
+from models import ScenarioMarketStateSnapshot, SourceObservation, RefreshJob, RefreshLock
 
 
 def initialize_database(bind=None):
@@ -7,7 +7,7 @@ def initialize_database(bind=None):
     target = engine if bind is None else bind
     excluded = {ScenarioMarketStateSnapshot.__table__}
     if target.dialect.name == "postgresql":
-        excluded.add(SourceObservation.__table__)
+        excluded.update({SourceObservation.__table__, RefreshLock.__table__, RefreshJob.__table__})
     tables = [
         table for table in Base.metadata.sorted_tables
         if table not in excluded

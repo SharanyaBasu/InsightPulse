@@ -1,3 +1,4 @@
+import Watchlist from "../components/Overview/Watchlist";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMarketData } from "../context/useMarketData";
@@ -40,9 +41,10 @@ export default function DashboardPage() {
     </div>
     <div className="section-heading"><h2>Market snapshot</h2><span>Daily moves · Select a market to explore</span></div>
     {overview.market_cards?.length ? <div className="market-grid">{overview.market_cards.map(card => <MarketCard key={card.symbol} card={card} onClick={() => setSelectedAsset(card)} />)}</div> : <DataState title="No market quotes" message="Quotes will appear when the market feed has observations." />}
+    <Watchlist overview={overview} onInspect={setSelectedAsset}/>
     <div className="section-heading"><h2>Behind the moves</h2><span>Macro context & market breadth</span></div>
     <div className="dashboard-grid">
-      <TerminalPanel title="Largest daily moves">{movers.length ? movers.map(asset => <button className="mover-row" key={asset.symbol || asset.name} onClick={() => setSelectedAsset(asset)}><span>{asset.name}</span><strong style={{ color: asset.change_1d > 0 ? "var(--green)" : asset.change_1d < 0 ? "var(--red)" : "var(--text-soft)" }}>{asset.change_1d > 0 ? "+" : ""}{asset.change_1d.toFixed(2)}% <span aria-hidden="true">↗</span></strong></button>) : <DataState title="No daily movers available" />}</TerminalPanel>
+      <TerminalPanel title="Largest daily moves">{movers.length ? movers.map(asset => <button className="mover-row" key={asset.symbol || asset.name} onClick={() => setSelectedAsset(asset)}><span>{asset.name}</span><strong style={{ color: asset.change_1d > 0 ? "var(--green)" : asset.change_1d < 0 ? "var(--red)" : "var(--text-soft)" }}>{asset.change_1d > 0 ? "+" : ""}{asset.change_1d.toFixed(2)}{asset.symbol === "slope_2s10s" ? " bps" : "%"} <span aria-hidden="true">↗</span></strong></button>) : <DataState title="No daily movers available" />}</TerminalPanel>
       <TerminalPanel title="Rates & curve">{overview.yield ? <YieldPanel yieldData={overview.yield} /> : <DataState title="Rates unavailable" />}</TerminalPanel>
       <TerminalPanel title="Macro indicators">{overview.macro ? <MacroChips macro={overview.macro} /> : <DataState title="Macro indicators unavailable" />}</TerminalPanel>
       <TerminalPanel title="Cross-asset relationships" headerRight={<Link to="/cross-asset">Explore ↗</Link>}>{overview.correlations?.length ? <CorrelationMonitor pairs={overview.correlations} /> : <DataState title="No correlations available" />}</TerminalPanel>
@@ -50,7 +52,7 @@ export default function DashboardPage() {
     <TerminalPanel title="Regional performance · 1M" headerRight={<Link to="/sectors">View breadth ↗</Link>}>
       {overview.regions?.length ? <div className="tile-grid">{overview.regions.map(tile => <RegionTile key={tile.symbol} tile={tile} />)}</div> : <DataState title="Regional data unavailable" />}
     </TerminalPanel>
-    <TerminalPanel title="Sector performance · 1M">{overview.sectors?.length ? <div className="tile-grid">{overview.sectors.map(tile => <SectorTile key={tile.symbol} tile={tile} />)}</div> : <DataState title="Sector data unavailable" />}</TerminalPanel>
+    <TerminalPanel title="Sector performance · 1M" headerRight={<Link to="/sectors">Rank & compare ↗</Link>}>{overview.sectors?.length ? <div className="tile-grid">{overview.sectors.map(tile => <SectorTile key={tile.symbol} tile={tile} />)}</div> : <DataState title="Sector data unavailable" />}</TerminalPanel>
     {selectedAsset && <ChartModal key={selectedAsset.symbol} asset={selectedAsset} {...chart} onRetry={chart.refresh} onClose={() => setSelectedAsset(null)} />}
   </div>;
 }
