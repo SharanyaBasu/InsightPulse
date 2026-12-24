@@ -7,6 +7,7 @@ const TABS = [
   { key: "3", label: "SECTORS", to: "/sectors" },
   { key: "4", label: "SIGNALS", to: "/signals" },
   { key: "5", label: "SCENARIO", to: "/scenario" },
+  { key: "6", label: "PERFORMANCE", to: "/performance" },
 ];
 
 export default function NavBar({ onShowHelp }) {

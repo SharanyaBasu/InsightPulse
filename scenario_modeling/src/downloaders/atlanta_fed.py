@@ -4,6 +4,7 @@ from typing import Any
 
 from .public import download_document
 
+TRACK_RECORD_URL = "https://www.atlantafed.org/-/media/Project/Atlanta/FRBA/Documents/research-and-data/data/gdpnow/GDPTrackingModelDataAndForecasts.xlsx"
 
 def download_atlanta_fed_documents(*, refresh: bool = False) -> list[dict[str, Any]]:
     results = [
@@ -21,7 +22,7 @@ def download_atlanta_fed_documents(*, refresh: bool = False) -> list[dict[str, A
         (
             "gdpnow_model_data_and_historical_forecasts",
             "GDPTrackingModelDataAndForecasts.xlsx",
-            "https://www.atlantafed.org/-/media/Project/Atlanta/FRBA/Documents/cqer/researchcq/gdpnow/GDPTrackingModelDataAndForecasts.xlsx",
+            TRACK_RECORD_URL,
             "Official Atlanta Fed GDPNow workbook containing model data and historical forecasts.",
         ),
         (

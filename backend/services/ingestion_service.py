@@ -1,20 +1,28 @@
 """Database write helpers for ingestion workflows."""
 
 from datetime import date as calendar_date, datetime, timezone
+import math
 
 import pandas as pd
 
 from models import CryptoQuote, EquityQuote, IngestionRun, MacroData, MarketData, SourceObservation
+from services.dashboard_errors import DashboardDataError, rollback_on_failure, safe_error
+from services.ingestion_validation import validate_macro_frame, validate_market_frame
 
 
 def _to_native_scalar(value):
     if pd.isna(value):
         return None
 
-    return float(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise DashboardDataError("INVALID_DATA")
+    return number
 
 
+@rollback_on_failure
 def ingest_market_data(db, df) -> int:
+    df = validate_market_frame(df)
     db.query(MarketData).delete()
 
     for date, row in df.iterrows():
@@ -81,9 +89,10 @@ def ingest_market_data(db, df) -> int:
     return rows_written
 
 
+@rollback_on_failure
 def ingest_macro_data(db, df) -> int:
     """Persist macro values and their original source dates in one transaction."""
-    SourceObservation.__table__.create(bind=db.get_bind(), checkfirst=True)
+    df = validate_macro_frame(df)
     db.query(SourceObservation).delete()
     for metric, observed_on in df.attrs.get("observation_dates", {}).items():
         db.add(SourceObservation(metric=metric, observed_on=calendar_date.fromisoformat(observed_on)))
@@ -109,10 +118,13 @@ def ingest_macro_data(db, df) -> int:
     return rows_written
 
 
+@rollback_on_failure
 def ingest_crypto_quotes(db, rows) -> int:
     timestamp = datetime.now(timezone.utc).replace(tzinfo=None)
 
     for row in rows:
+        if _to_native_scalar(row["price"]) is None:
+            raise DashboardDataError("INVALID_DATA")
         quote = CryptoQuote(
             symbol=row["symbol"],
             name=row["name"],
@@ -133,10 +145,13 @@ def ingest_crypto_quotes(db, rows) -> int:
     return rows_written
 
 
+@rollback_on_failure
 def ingest_equity_quotes(db, rows) -> int:
     timestamp = datetime.now(timezone.utc).replace(tzinfo=None)
 
     for row in rows:
+        if _to_native_scalar(row["price"]) is None:
+            raise DashboardDataError("INVALID_DATA")
         quote = EquityQuote(
             symbol=row["symbol"],
             timestamp=row["timestamp"],
@@ -160,6 +175,7 @@ def ingest_equity_quotes(db, rows) -> int:
     return rows_written
 
 
+@rollback_on_failure
 def record_ingestion_run(
     db,
     source,
@@ -179,7 +195,7 @@ def record_ingestion_run(
         status=status,
         rows_fetched=rows_fetched,
         rows_written=rows_written,
-        error_message=error_message,
+        error_message=str(safe_error(error_message)) if error_message is not None else None,
         created_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(run)

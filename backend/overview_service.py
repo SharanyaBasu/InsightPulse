@@ -4,7 +4,6 @@ from typing import Dict, List, Any
 
 import numpy as np
 import pandas as pd
-from providers.yahoo_provider import download_history, extract_close
 from sqlalchemy import inspect
 from models import SourceObservation
 
@@ -30,7 +29,7 @@ CARD_ASSETS = [
     ("eem", "Emerging Markets (EEM)"),
     ("usd_index", "Dollar Index"),
     ("gold", "Gold"),
-    ("oil", "Brent Crude"),
+    ("oil", "WTI Crude"),
 ]
 
 SECTOR_MAP = {
@@ -155,31 +154,6 @@ def _classify_equity_trend(spx: pd.Series):
     return "Neutral"
 
 
-def _fetch_live_ticker(ticker: str, name: str, group: str):
-    """Fetch a single ticker from yfinance and return a cross-asset row dict."""
-    try:
-        raw = download_history(ticker, period="3mo", interval="1d", auto_adjust=True)
-        if raw.empty:
-            return None
-        close = extract_close(raw, ticker)
-        if len(close) < 5:
-            return None
-        price = float(close.iloc[-1])
-        change_1d = _pct_change(close, 1)
-        sparkline = _sparkline(close, 30)
-        return {
-            "group": group,
-            "name": name,
-            "symbol": ticker,
-            "observed_on": observation_date(close),
-            "price": price,
-            "change_1d": change_1d,
-            "sparkline": sparkline,
-        }
-    except Exception:
-        return None
-
-
 def _build_cross_asset(market_df: pd.DataFrame, macro_daily: pd.DataFrame) -> list:
     rows = []
 
@@ -206,9 +180,6 @@ def _build_cross_asset(market_df: pd.DataFrame, macro_daily: pd.DataFrame) -> li
         r = _row("Equities", "NASDAQ", "nasdaq", market_df["nasdaq"])
         if r:
             rows.append(r)
-    msci = _fetch_live_ticker("URTH", "MSCI World", "Equities")
-    if msci:
-        rows.append(msci)
 
     # Rates
     if "two_year_yield" in macro_daily.columns:
@@ -334,6 +305,10 @@ def build_overview_snapshot(force_refresh=False):
     cross_asset = _build_cross_asset(market_df, macro_daily)
     from correlation_service import build_correlations
     correlations = build_correlations(market_df, macro_daily)
+
+    for asset in cross_asset:
+        if asset["symbol"] in ("dgs2", "dgs10"):
+            asset["observed_on"] = macro_dates.get(asset["symbol"].upper())
 
     # Regime classification (uses correlations + VIX + sector dispersion)
     from regime_service import classify_regime

@@ -63,17 +63,20 @@ def _flatten_columns(df: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
-def _download_frame(ticker: str) -> pd.DataFrame:
-    cache_location = RAW_SOURCE_DIRS["yahoo"] / "yfinance_cache"
+def _download_frame(ticker: str, *, start: str = DEFAULT_START_DATE,
+                    end: str = DEFAULT_END_DATE, cache_location: Path | None = None,
+                    configure_cache: bool = True) -> pd.DataFrame:
+    cache_location = cache_location or RAW_SOURCE_DIRS["yahoo"] / "yfinance_cache"
     cache_location.mkdir(parents=True, exist_ok=True)
-    try:
-        yf.set_tz_cache_location(str(cache_location))
-    except AttributeError:
-        pass
+    if configure_cache:
+        try:
+            yf.set_tz_cache_location(str(cache_location))
+        except AttributeError:
+            pass
     kwargs: dict[str, Any] = {
         "tickers": ticker,
-        "start": DEFAULT_START_DATE,
-        "end": DEFAULT_END_DATE,
+        "start": start,
+        "end": end,
         "interval": "1d",
         "auto_adjust": False,
         "actions": True,

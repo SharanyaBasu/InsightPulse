@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 
 from db import SessionLocal
 from providers.coingecko_provider import fetch_crypto_quotes
@@ -7,6 +8,7 @@ from providers.fred_provider import fetch_macro_data
 from providers.yahoo_provider import fetch_market_data
 from schemas.source_types import COINGECKO, FINNHUB, FRED, INTERNAL, YAHOO
 from services.calculation_service import refresh_calculated_metrics
+from services.dashboard_errors import DashboardDataError, ingestion_boundary, safe_error
 from services.ingestion_service import (
     ingest_crypto_quotes,
     ingest_equity_quotes,
@@ -16,6 +18,49 @@ from services.ingestion_service import (
 )
 
 
+def _record_success(**kwargs):
+    """Data helpers already committed: a log failure must not claim data rollback."""
+    try:
+        record_ingestion_run(**kwargs)
+    except Exception:
+        raise DashboardDataError("LOG_FAILED_AFTER_COMMIT") from None
+
+
+def _report_failure(db, exc, **kwargs):
+    try:
+        db.rollback()
+    except Exception:
+        pass
+    error = safe_error(exc, default="INGESTION_FAILED")
+    if error.code == "LOG_FAILED_AFTER_COMMIT":
+        logging.getLogger(__name__).error(str(error))
+        return error  # Never write a false failed/zero-row run after data commit.
+    try:
+        record_ingestion_run(db=db, status="failed", rows_written=0,
+                             error_message=error, **kwargs)
+    except Exception:
+        error = DashboardDataError("INGESTION_AND_LOGGING_FAILED")
+        logging.getLogger(__name__).error(str(error))
+    return error
+
+
+def _rows_received(value):
+    try:
+        return len(value) if value is not None else 0
+    except TypeError:
+        return 0  # A malformed provider payload still needs a failed-run record.
+
+
+def _close_session(db):
+    try:
+        db.close()
+    except Exception:
+        error = DashboardDataError("SESSION_CLEANUP_FAILED")
+        logging.getLogger(__name__).error(str(error))
+        raise error from None
+
+
+@ingestion_boundary
 def get_market_data():
     started_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db = SessionLocal()
@@ -24,7 +69,7 @@ def get_market_data():
     try:
         df = fetch_market_data()
         rows_written = ingest_market_data(db, df)
-        record_ingestion_run(
+        _record_success(
             db=db,
             source=YAHOO,
             job_name="market_data_refresh",
@@ -36,23 +81,19 @@ def get_market_data():
         )
         return df
     except Exception as exc:
-        db.rollback()
-        record_ingestion_run(
-            db=db,
+        error = _report_failure(db, exc,
             source=YAHOO,
             job_name="market_data_refresh",
             started_at=started_at,
             finished_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            status="failed",
-            rows_fetched=len(df) if df is not None else 0,
-            rows_written=0,
-            error_message=str(exc),
+            rows_fetched=_rows_received(df),
         )
-        raise
+        raise error from None
     finally:
-        db.close()
+        _close_session(db)
 
 
+@ingestion_boundary
 def get_macro_data():
     """
     Fetch key macroeconomic indicators from the Federal Reserve (FRED).
@@ -65,7 +106,7 @@ def get_macro_data():
     try:
         macro_df = fetch_macro_data()
         rows_written = ingest_macro_data(db, macro_df)
-        record_ingestion_run(
+        _record_success(
             db=db,
             source=FRED,
             job_name="macro_data_refresh",
@@ -77,23 +118,19 @@ def get_macro_data():
         )
         return macro_df
     except Exception as exc:
-        db.rollback()
-        record_ingestion_run(
-            db=db,
+        error = _report_failure(db, exc,
             source=FRED,
             job_name="macro_data_refresh",
             started_at=started_at,
             finished_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            status="failed",
-            rows_fetched=len(macro_df) if macro_df is not None else 0,
-            rows_written=0,
-            error_message=str(exc),
+            rows_fetched=_rows_received(macro_df),
         )
-        raise
+        raise error from None
     finally:
-        db.close()
+        _close_session(db)
 
 
+@ingestion_boundary
 def get_crypto_quotes():
     started_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db = SessionLocal()
@@ -102,7 +139,7 @@ def get_crypto_quotes():
     try:
         rows = fetch_crypto_quotes()
         rows_written = ingest_crypto_quotes(db, rows)
-        record_ingestion_run(
+        _record_success(
             db=db,
             source=COINGECKO,
             job_name="crypto_quotes_refresh",
@@ -114,23 +151,19 @@ def get_crypto_quotes():
         )
         return rows
     except Exception as exc:
-        db.rollback()
-        record_ingestion_run(
-            db=db,
+        error = _report_failure(db, exc,
             source=COINGECKO,
             job_name="crypto_quotes_refresh",
             started_at=started_at,
             finished_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            status="failed",
-            rows_fetched=len(rows) if rows is not None else 0,
-            rows_written=0,
-            error_message=str(exc),
+            rows_fetched=_rows_received(rows),
         )
-        raise
+        raise error from None
     finally:
-        db.close()
+        _close_session(db)
 
 
+@ingestion_boundary
 def get_equity_quotes():
     started_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db = SessionLocal()
@@ -139,7 +172,7 @@ def get_equity_quotes():
     try:
         rows = fetch_equity_quotes()
         rows_written = ingest_equity_quotes(db, rows)
-        record_ingestion_run(
+        _record_success(
             db=db,
             source=FINNHUB,
             job_name="equity_quotes_refresh",
@@ -151,23 +184,19 @@ def get_equity_quotes():
         )
         return rows
     except Exception as exc:
-        db.rollback()
-        record_ingestion_run(
-            db=db,
+        error = _report_failure(db, exc,
             source=FINNHUB,
             job_name="equity_quotes_refresh",
             started_at=started_at,
             finished_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            status="failed",
-            rows_fetched=len(rows) if rows is not None else 0,
-            rows_written=0,
-            error_message=str(exc),
+            rows_fetched=_rows_received(rows),
         )
-        raise
+        raise error from None
     finally:
-        db.close()
+        _close_session(db)
 
 
+@ingestion_boundary
 def get_calculated_metrics():
     started_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db = SessionLocal()
@@ -175,7 +204,7 @@ def get_calculated_metrics():
 
     try:
         rows_written, rows_inspected = refresh_calculated_metrics(db)
-        record_ingestion_run(
+        _record_success(
             db=db,
             source=INTERNAL,
             job_name="calculated_metrics_refresh",
@@ -187,21 +216,16 @@ def get_calculated_metrics():
         )
         return rows_written
     except Exception as exc:
-        db.rollback()
-        record_ingestion_run(
-            db=db,
+        error = _report_failure(db, exc,
             source=INTERNAL,
             job_name="calculated_metrics_refresh",
             started_at=started_at,
             finished_at=datetime.now(timezone.utc).replace(tzinfo=None),
-            status="failed",
             rows_fetched=rows_inspected,
-            rows_written=0,
-            error_message=str(exc),
         )
-        raise
+        raise error from None
     finally:
-        db.close()
+        _close_session(db)
 
 
 

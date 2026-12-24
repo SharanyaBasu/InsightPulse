@@ -3,6 +3,9 @@ from ridge_scenario_engine import (
     map_api_inputs_to_model_shocks,
 )
 from scenario_service import DeterministicRuleEngine, run_scenario
+import pytest
+
+pytestmark = pytest.mark.usefixtures("scenario_state")
 
 
 ZERO_INPUTS = {
@@ -48,13 +51,15 @@ def test_run_scenario_returns_required_keys():
         "regime",
         "confidence",
         "asset_deltas",
+        "asset_contributions",
         "sector_impacts",
         "explanation",
     }
     assert result["confidence"] in {"Low", "Medium", "High"}
     assert "sp500" in result["asset_deltas"]
+    assert len(result["asset_contributions"]["sp500"]["contributions"]) == 8
     assert "technology" in result["sector_impacts"]
-    assert result["context"]["baseline_date"] == "2026-06-11"
+    assert result["context"]["baseline_date"] == "2024-07-03"
 
 
 def test_run_scenario_is_deterministic():
@@ -139,8 +144,10 @@ def test_default_engine_is_ridge():
     result = engine.predict(ZERO_INPUTS)
 
     assert result["confidence"] in {"Low", "Medium", "High"}
-    assert result["context"]["baseline_date"] == "2026-06-11"
+    assert result["context"]["baseline_date"] == "2024-07-03"
     assert result["asset_deltas"]["sp500"] == 0.0
+    assert result["calculation_details"]["targets"]["sp500"]["difference"] == 0.0
+    assert result["calculation_details"]["submitted_inputs"]["vix_change_points"]["value"] == 0.0
 
 
 def test_deterministic_rule_engine_still_available():
@@ -149,6 +156,10 @@ def test_deterministic_rule_engine_still_available():
 
     assert result["regime"] == "Transitional"
     assert result["confidence"] == "Low"
+    for asset, details in result["asset_contributions"].items():
+        assert details["displayed_total"] == result["asset_deltas"][asset]
+        assert details["reconciliation_error"] <= details["reconciliation_tolerance"]
+        assert details["display_reconciliation_error"] <= details["display_rounding_tolerance"]
 
 
 def test_neutral_context_and_tiny_nonzero_shock_are_distinct():

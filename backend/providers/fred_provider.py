@@ -6,8 +6,11 @@ import os
 import pandas as pd
 from dotenv import load_dotenv
 from fredapi import Fred
+from services.dashboard_errors import DashboardDataError, provider_boundary
+from services.ingestion_validation import numeric_observations, validate_macro_frame
 
 
+@provider_boundary
 def fetch_macro_data():
     """
     Fetch key macroeconomic indicators from the Federal Reserve (FRED).
@@ -17,7 +20,7 @@ def fetch_macro_data():
     FRED_API_KEY = os.getenv("FRED_API_KEY")
 
     if not FRED_API_KEY:
-        raise RuntimeError("FRED_API_KEY not found. Set it in your .env file.")
+        raise DashboardDataError("MISSING_FRED_KEY")
 
     fred = Fred(api_key=FRED_API_KEY)
 
@@ -34,16 +37,18 @@ def fetch_macro_data():
     data = {}
     for name, code in series.items():
         try:
-            df = fred.get_series(code)
+            df = numeric_observations(fred.get_series(code))
+            if df.dropna().empty:
+                raise DashboardDataError("INVALID_DATA")
             data[name] = df
             print(f"Loaded macro: {name}")
             time.sleep(0.5)
-        except Exception as e:
-            print(f"Error loading {name}: {e}")
+        except Exception:
+            print(f"Error loading {name}: upstream response unavailable or invalid")
 
     missing = [name for name in series if name not in data]
     if missing:
-        raise RuntimeError(f"Missing required FRED series: {', '.join(missing)}")
+        raise DashboardDataError("MISSING_FRED_SERIES", fields=missing)
 
     macro_df = pd.DataFrame(data)
     macro_df.index = pd.to_datetime(macro_df.index)
@@ -59,4 +64,4 @@ def fetch_macro_data():
     macro_df = macro_df.sort_index().ffill().dropna()
     macro_df.attrs["observation_dates"] = source_dates
 
-    return macro_df
+    return validate_macro_frame(macro_df)

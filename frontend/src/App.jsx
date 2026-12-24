@@ -1,3 +1,4 @@
+import PerformancePage from "./pages/PerformancePage";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { MarketDataProvider } from "./context/MarketDataContext";
 import { MacroInputsProvider } from "./context/MacroInputsContext";
@@ -20,6 +21,7 @@ export default function App() {
             <Route path="macro" element={<Navigate to="/" replace />} />
             <Route path="sectors" element={<SectorsPage />} />
             <Route path="signals" element={<SignalsPage />} />
+            <Route path="performance" element={<PerformancePage />} />
             <Route path="scenario" element={<ScenarioPage />} />
           </Route>
         </Routes>

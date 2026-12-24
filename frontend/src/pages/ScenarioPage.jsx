@@ -1,10 +1,11 @@
+import RunLibrary from "../components/Scenario/RunLibrary";
 import PageHeader from "../components/Terminal/PageHeader";
-import { MACRO_INPUT_FIELDS } from "../context/macroInputs";
 import MacroInputPanel from "../components/Macro/MacroInputPanel";
 import TerminalPanel from "../components/Terminal/TerminalPanel";
 import ScenarioSummaryStrip from "../components/Scenario/ScenarioSummaryStrip";
 import ScenarioDeltaCards from "../components/Overview/ScenarioDeltaCards";
 import SectorHeatmap from "../components/Overview/SectorHeatmap";
+import CalculationDetails from "../components/Scenario/CalculationDetails";
 import { useMacroInputs } from "../context/useMacroInputs";
 import { toDeltaAssets, toHeatmapSectors } from "../mocks/scenarioResult";
 
@@ -29,7 +30,7 @@ function ResultsPlaceholder() {
         Awaiting scenario
       </div>
       <div>
-        Adjust the macro inputs, then click <span style={{ color: "var(--green)" }}>RUN SCENARIO</span>
+        Choose an example preset or adjust the inputs, then click <span style={{ color: "var(--green)" }}>RUN SCENARIO</span>
         <br />
         to generate projected market impact.
       </div>
@@ -37,8 +38,8 @@ function ResultsPlaceholder() {
   );
 }
 
-function RegimeConfidenceRow({ regime, confidence }) {
-  if (!regime && !confidence) return null;
+function RegimeRow({ regime }) {
+  if (!regime) return null;
   return (
     <div
       style={{
@@ -50,27 +51,10 @@ function RegimeConfidenceRow({ regime, confidence }) {
         fontSize: "0.82rem",
       }}
     >
-      {regime && (
-        <span>
-          <span style={{ color: "var(--text-mute)", marginRight: "0.35rem" }}>Regime</span>
-          <span style={{ color: "var(--green)", fontWeight: 700 }}>{regime}</span>
-        </span>
-      )}
-      {confidence && (
-        <span
-          style={{
-            fontSize: "0.65rem",
-            fontWeight: 600,
-            padding: "0.1rem 0.4rem",
-            border: "1px solid var(--panel-border)",
-            color: "var(--text-mute)",
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-          }}
-        >
-          [{confidence}]
-        </span>
-      )}
+      <span>
+        <span style={{ color: "var(--text-mute)", marginRight: "0.35rem" }}>Regime</span>
+        <span style={{ color: "var(--green)", fontWeight: 700 }}>{regime}</span>
+      </span>
     </div>
   );
 }
@@ -107,14 +91,32 @@ function ExplanationBox({ text }) {
   );
 }
 
+function HistoricalStateWarnings({ warnings = [] }) {
+  if (!warnings.length) return null;
+  return (
+    <div className="scenario-warnings" role="alert" aria-label="Historical state warnings">
+      <strong>Historical-state warning</strong>
+      {warnings.map((warning) => (
+        <p key={`${warning.code}:${warning.message}`}>
+          {warning.message} <span>[{warning.code}]</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
 export default function ScenarioPage() {
-  const { scenarioResult, runLoading, resultsStale, submittedInputs, lastRunAt, runError } = useMacroInputs();
+  const { scenarioResult, runLoading, resultsStale, lastRunAt, runError } = useMacroInputs();
   const hasResults = Boolean(scenarioResult);
+  const assetConfidence = scenarioResult?.asset_confidence ?? Object.fromEntries(
+    Object.entries(scenarioResult?.projections ?? {}).map(([key, projection]) => [key, projection.confidence]),
+  );
 
   return (
     <div>
       <PageHeader eyebrow="Scenario analysis" title="Scenario Playground" description='Test "what if" macro scenarios. Adjust the inputs, run a scenario, and review the projected market impact.' />
 
+      <RunLibrary key={lastRunAt?.toISOString() || "new"} />
       <div className="scenario-grid">
         <TerminalPanel title="Input Panel">
           <MacroInputPanel embedded />
@@ -135,30 +137,31 @@ export default function ScenarioPage() {
               <div style={{ fontSize: "0.78rem", lineHeight: 1.6, marginBottom: "0.75rem" }}>
                 {scenarioResult.context && (
                   <div style={{ padding: "0.65rem", border: "1px solid var(--panel-border)", marginBottom: "0.5rem" }}>
-                    <strong>Historical baseline: {scenarioResult.context.baseline_date}</strong><br />
+                    <strong>{scenarioResult.state ? "Market baseline" : "Historical baseline"}: {scenarioResult.context.baseline_date}</strong><br />
                     Horizon: {scenarioResult.context.horizon_trading_days} trading days.<br />
-                    Values show additional impact relative to baseline, using historical—not live—market conditions.
+                    Values show the additional impact relative to the baseline forecast.
+                    {scenarioResult.state && <div>
+                      Information cutoff {scenarioResult.state.information_cutoff_at} · {scenarioResult.state.completed_session_lag} completed sessions behind · Refreshed {scenarioResult.state.refreshed_at}
+                      {scenarioResult.state.warnings?.map((item,i) => <p key={i} style={{color:"var(--amber)"}}>{item.message || item.code}</p>)}
+                    </div>}
                   </div>
                 )}
+                <HistoricalStateWarnings warnings={scenarioResult.warnings} />
                 <div role="status" style={{ color: resultsStale || runError ? "var(--amber)" : "var(--text-soft)" }}>
                   {runLoading ? "Running scenario… Previous results remain below." : runError ? "Latest run failed. Previous results remain below." : resultsStale ? "Inputs changed—run again to update results." : "Results match the current inputs."}
                   {runLoading && resultsStale && " Inputs have changed since the displayed run."}
                 </div>
-                <details>
-                  <summary>Displayed run: {lastRunAt?.toLocaleString()} — view assumptions</summary>
-                  {submittedInputs && MACRO_INPUT_FIELDS.map((field) => (
-                    <div key={field.key}>{field.label}: {submittedInputs[field.key]} {field.unit}</div>
-                  ))}
-                </details>
               </div>
               <ScenarioSummaryStrip summary={scenarioResult.summary} />
-              <RegimeConfidenceRow
-                regime={scenarioResult.regime}
-                confidence={scenarioResult.confidence}
+              <RegimeRow regime={scenarioResult.regime} />
+              <ScenarioDeltaCards
+                assets={toDeltaAssets(scenarioResult.asset_deltas)}
+                contributions={scenarioResult.asset_contributions}
+                assetConfidence={assetConfidence}
               />
-              <ScenarioDeltaCards assets={toDeltaAssets(scenarioResult.asset_deltas)} />
               <SectorHeatmap scenario horizon={scenarioResult.context?.horizon_trading_days} sectors={toHeatmapSectors(scenarioResult.sector_impacts)} />
               <ExplanationBox text={scenarioResult.explanation} />
+              <CalculationDetails details={scenarioResult.calculation_details} runAt={lastRunAt} />
             </>
           )}
         </TerminalPanel>

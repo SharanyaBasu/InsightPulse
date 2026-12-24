@@ -1,4 +1,5 @@
-export default function HeatmapGrid({ items, labelKey, valueKey, columns = 5 }) {
+export default function HeatmapGrid({ items, labelKey, valueKey, columns = 5, onSelect }) {
+  const Tile = onSelect ? "button" : "div";
   function cellBg(value) {
     if (value == null) return "var(--panel)";
     const intensity = Math.min(Math.abs(value) / 6, 1);
@@ -23,7 +24,7 @@ export default function HeatmapGrid({ items, labelKey, valueKey, columns = 5 }) 
       }}
     >
       {items.map((item, i) => (
-        <div
+        <Tile onClick={onSelect ? () => onSelect(item) : undefined} title={item.dates}
           key={item[labelKey] || i}
           style={{
             background: cellBg(item[valueKey]),
@@ -56,7 +57,7 @@ export default function HeatmapGrid({ items, labelKey, valueKey, columns = 5 }) 
               ? `${item[valueKey] > 0 ? "+" : ""}${item[valueKey].toFixed(2)}%`
               : "—"}
           </div>
-        </div>
+        </Tile>
       ))}
     </div>
   );

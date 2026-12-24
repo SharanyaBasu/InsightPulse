@@ -1,3 +1,4 @@
+import { sharedInputs } from "./scenarioRuns";
 import { useState, useCallback, useEffect, useRef } from "react";
 import axios from "axios";
 
@@ -11,7 +12,12 @@ import { MacroInputsContext } from "./useMacroInputs";
 
 export function MacroInputsProvider({ children }) {
   const [initialState] = useState(() => {
-    try { return loadSavedInputs(window.localStorage); }
+    const shared = window.location.pathname === "/scenario" && sharedInputs(window.location.search);
+    if (shared?.inputs) return shared;
+    try {
+      const saved = loadSavedInputs(window.localStorage);
+      return shared ? {...saved, notice:shared.notice} : saved;
+    }
     catch { return { inputs: { ...DEFAULT_MACRO_INPUTS }, notice: null }; }
   });
   const [inputs, setInputs] = useState(initialState.inputs);
@@ -72,6 +78,19 @@ export function MacroInputsProvider({ children }) {
     }));
     setDirty(true);
   }, []);
+
+  const replaceInputs = useCallback((nextValues) => {
+    const next = { ...DEFAULT_MACRO_INPUTS };
+    for (const field of MACRO_INPUT_FIELDS) {
+      const value = nextValues?.[field.key];
+      next[field.key] = typeof value === "number" && Number.isFinite(value)
+        ? clamp(value, field.min, field.max)
+        : 0;
+    }
+    if (inputsMatch(inputs, next)) return;
+    setInputs(next);
+    setDirty(true);
+  }, [inputs]);
 
   const saveInputs = useCallback(() => {
     try {
@@ -138,6 +157,7 @@ export function MacroInputsProvider({ children }) {
       value={{
         inputs,
         setInput,
+        replaceInputs,
         saveInputs,
         resetInputs,
         runScenario,

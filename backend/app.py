@@ -1,8 +1,16 @@
 import logging
+import math
 
 from scenario_modeling.src.scenario_runtime import BundleValidationError
 from fastapi import FastAPI, HTTPException
-from threading import Lock
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from threading import Event, Thread
+from contextlib import asynccontextmanager
+import os
+import secrets
+from fastapi import Depends, Header
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from db import SessionLocal
@@ -18,19 +26,97 @@ from fastapi.responses import JSONResponse
 from overview_service import build_overview_snapshot
 from market_state_service import build_market_state
 from llm_summary import generate_summary_with_guardrail
+from summary_validator import attach_cited_evidence
 from datetime import date
+import refresh_service
 from schemas.scenario import ScenarioRunRequest, ScenarioRunResponse
 from scenario_service import run_scenario as run_scenario_engine
+from services.scenario_state_service import StateUnavailableError
+from services.dashboard_errors import DashboardDataError, safe_error
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    stop = Event()
+    if os.getenv("REFRESH_SCHEDULER") == "1":
+        Thread(
+            target=refresh_service.scheduler_loop,
+            args=(stop, _perform_refresh),
+            name="refresh-scheduler",
+            daemon=True,
+        ).start()
+    try:
+        yield
+    finally:
+        stop.set()
+        # Active workers retain their own leases until completion or expiry.
+
 
 app = FastAPI(
     title="InsightPulse Market API",
     description="Backend service for market, macro, and sentiment data.",
     version="1.0.0",
+    lifespan=_lifespan,
 )
 
 
+def _operator_authorized(token: str | None) -> bool:
+    expected = os.getenv("ADMIN_TOKEN", "")
+    if not expected or not isinstance(token, str) or not token.isascii():
+        return False
+    return secrets.compare_digest(token, expected)
+
+
+def require_operator(x_admin_token: str | None = Header(default=None)) -> None:
+    """Hide provider calls and stored dumps from the public site."""
+
+    if not _operator_authorized(x_admin_token):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+_frontend_origins = [item.strip() for item in os.getenv("FRONTEND_ORIGIN", "").split(",") if item.strip()]
+if _frontend_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_frontend_origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["*"],
+    )
+
+
+@app.get("/api/health")
+def health():
+    """Report that the process is serving requests. Does not call providers."""
+
+    return {"status": "ok"}
+
+
+@app.exception_handler(DashboardDataError)
+async def dashboard_error_handler(request, exc):
+    return JSONResponse(status_code=503, content={"detail": str(safe_error(exc))})
+
+
+def _json_safe_validation_detail(value):
+    """Keep validation errors JSON-safe without accepting non-finite inputs."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _json_safe_validation_detail(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_safe_validation_detail(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(request, exc):
+    # Error inputs can contain NaN/Infinity even though request validation rejects
+    # them. Starlette's strict JSON response must not turn that rejection into 500.
+    detail = _json_safe_validation_detail(jsonable_encoder(exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 # --- LIVE MARKET SNAPSHOT ---
-@app.get("/api/market-data", tags=["Live"])
+@app.get("/api/market-data", tags=["Live"], dependencies=[Depends(require_operator)])
 def market_data():
     """Fetches the latest live market snapshot (SP500, NASDAQ, Gold, USD Index)"""
     df = get_market_data()
@@ -56,37 +142,25 @@ def market_data():
 # --- HISTORICAL MARKET DATA ---
 @app.get("/api/history", tags=["Database"])
 def get_history():
-    """Returns all market data stored in SQLite database."""
-    db: Session = SessionLocal()
-    data = db.query(MarketData).order_by(MarketData.date).all()
-    db.close()
+    """Return stored prices and macro observations joined on their calendar dates."""
+    from overview_service import sanitize
 
-    return [
-        {
-            "date": str(row.date),
-            "sp500": row.sp500,
-            "nasdaq": row.nasdaq,
-            "irx": row.irx,
-            "fvx": row.fvx,
-            "tnx": row.tnx,
-            "gold": row.gold,
-            "oil": row.oil,
-            "copper": row.copper,
-            "usd_index": row.usd_index,
-            "eurusd": row.eurusd,
-            "gbpusd": row.gbpusd,
-            "audusd": row.audusd,
-            "usdjpy": row.usdjpy,
-            "usdchf": row.usdchf,
-            "cew": row.cew,
-            "bitcoin": row.bitcoin,
-            "ethereum": row.ethereum,
-        }
-        for row in data
-    ]
+    with SessionLocal() as db:
+        fields = [column.name for column in MarketData.__table__.columns
+                  if column.name not in {"date", "id"}]
+        prices = {row.date: {key: getattr(row, key) for key in fields}
+                  for row in db.query(MarketData).order_by(MarketData.id) if row.date}
+        for macro in db.query(MacroData).order_by(MacroData.id):
+            if not macro.date:
+                continue
+            two, ten = macro.two_year_yield, macro.ten_year_yield
+            prices.setdefault(macro.date, {}).update(
+                dgs2=two, dgs10=ten,
+                slope_2s10s=(ten - two) * 100 if None not in (ten, two) else None,
+            )
+    return sanitize([dict(date=day.isoformat(), **prices[day]) for day in sorted(prices)])
 
 
-# --- MACRO DATA ---
 @app.get("/api/macro", tags=["Database"])
 def get_macro():
     """Returns stored macroeconomic indicators (CPI, Unemployment, Fed Funds Rate, GDP)."""
@@ -106,9 +180,14 @@ def get_macro():
     ]
 
 @app.get("/api/overview")
-def api_overview(force_refresh: bool = False):
-    data = build_overview_snapshot(force_refresh=force_refresh)
-    return JSONResponse(content=data)
+def api_overview(force_refresh: bool = False, x_admin_token: str | None = Header(default=None)):
+    if force_refresh and not _operator_authorized(x_admin_token):
+        raise HTTPException(status_code=404, detail="Not found")
+    try:
+        data = build_overview_snapshot(force_refresh=force_refresh)
+        return JSONResponse(content=data)
+    except Exception as exc:
+        raise safe_error(exc) from None
 
 # --- LLM SUMMARY ---
 
@@ -136,9 +215,9 @@ def _run_daily_ingestion() -> list[dict]:
             report.append({
                 "step": step_name,
                 "status": "failed",
-                "error": str(exc),
+                "error": str(safe_error(exc)),
             })
-            raise RuntimeError(f"Ingestion failed at step '{step_name}': {exc}") from exc
+            raise safe_error(exc) from None
     return report
 
 
@@ -182,81 +261,169 @@ def _get_or_compute_today_market_state(db: Session, run_ingestion: bool) -> dict
     return market_state
 
 
-@app.get("/api/compute/daily")
+@app.get("/api/compute/daily", dependencies=[Depends(require_operator)])
 def compute_daily(skip_ingestion: bool = False):
+    """Queue the same refresh job the scheduler uses and return the saved snapshot."""
+
+    perform = _perform_local_refresh if skip_ingestion else _perform_refresh
     try:
-        ingestion_report = []
-        if not skip_ingestion:
-            ingestion_report = _run_daily_ingestion()
+        with SessionLocal() as db:
+            payload = _public_summary(db)
+        refresh_service.start_refresh("manual", perform)
+    except Exception as exc:
+        raise safe_error(exc) from None
+    payload["refresh"]["in_progress"] = True
+    return payload
 
-        db: Session = SessionLocal()
-        try:
-            market_state = build_market_state(db)
-            _save_market_state(db, market_state)
-        finally:
-            db.close()
 
-        return {
-            "ingestion": ingestion_report,
-            "market_state": market_state,
-        }
+def _stored_market_state(db: Session, day=None) -> dict:
+    """Read a saved market state without failing the summary when it is absent."""
 
-    except Exception as e:
-        print("ERROR in compute/daily:", e)
-        return {"error": str(e)}
+    try:
+        row = db.query(MarketState).filter(MarketState.date == (day or date.today())).first()
+    except Exception:
+        db.rollback()
+        return {}
+    data = getattr(row, "data", None)
+    return data if isinstance(data, dict) else {}
 
-_summary_lock = Lock()
+
+def _stored_metric_dependencies(db: Session) -> dict:
+    """Read metric source inputs when the calculated-metric table is available."""
+
+    try:
+        from services.metric_loader import load_latest_calculated_metrics
+
+        return load_latest_calculated_metrics(db)
+    except Exception:
+        db.rollback()
+        return {}
+
+
+def _summary_with_evidence(summary, db: Session, market_state: dict | None = None):
+    """Return a summary copy whose evidence map matches the cited market records."""
+
+    if not isinstance(summary, dict):
+        return summary
+    state = market_state if isinstance(market_state, dict) else _stored_market_state(db)
+    return attach_cited_evidence(summary, state, _stored_metric_dependencies(db))
+
+
+def _observation_dates(market_state: dict) -> list[str]:
+    return sorted({
+        str(row["timestamp"])[:10]
+        for row in market_state.get("evidence", {}).values()
+        if isinstance(row, dict) and row.get("timestamp")
+    })
+
+
+def _write_snapshot(db: Session, market_state: dict, summary: dict) -> None:
+    """Replace today's snapshot only after a complete refresh succeeds."""
+
+    day = date.fromisoformat(market_state["as_of"])
+    existing_state = db.query(MarketState).filter(MarketState.date == day).first()
+    if existing_state:
+        existing_state.data = market_state
+    else:
+        db.add(MarketState(date=day, data=market_state))
+    existing_summary = db.query(MarketSummary).filter(MarketSummary.date == day).first()
+    if existing_summary:
+        existing_summary.summary = summary
+    else:
+        db.add(MarketSummary(date=day, summary=summary))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise
+
+
+def rebuild_stored_state():
+    """Synchronously compute the dashboard state from ingested records."""
+    with SessionLocal() as db:
+        state = build_market_state(db)
+        if not state.get("evidence"):
+            raise RuntimeError("No stored evidence available")
+        _save_market_state(db, state)
+        return state
+
+
+def publish_stored_summary():
+    """Build a complete snapshot in the scheduled worker before it exits."""
+    _perform_local_refresh()
+    with SessionLocal() as db:
+        return _public_summary(db)
+
+
+def _perform_local_refresh() -> tuple[str | None, str | None]:
+    """Rebuild the snapshot from stored data without downloading providers."""
+
+    return _publish_snapshot(ingest=False)
+
+
+def _perform_refresh() -> tuple[str | None, str | None]:
+    """Ingest sources and publish a new snapshot. Failures leave the saved snapshot in place."""
+
+    return _publish_snapshot(ingest=True)
+
+
+def _publish_snapshot(ingest: bool) -> tuple[str | None, str | None]:
+    if ingest:
+        _run_daily_ingestion()
+    db: Session = SessionLocal()
+    try:
+        market_state = build_market_state(db)
+        if not market_state.get("evidence"):
+            raise RuntimeError("No market evidence is available; ingest market data first.")
+        summary = generate_summary_with_guardrail(market_state)
+        dates = _observation_dates(market_state)
+        if dates:
+            summary["data_as_of"] = {"oldest": dates[0], "latest": dates[-1]}
+        _write_snapshot(db, market_state, _summary_with_evidence(summary, db, market_state))
+        return market_state.get("as_of"), dates[-1] if dates else None
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _public_summary(db: Session) -> dict:
+    """Return the newest saved summary and the refresh status. Never starts a refresh."""
+
+    try:
+        row = db.query(MarketSummary).order_by(MarketSummary.date.desc()).first()
+    except Exception:
+        db.rollback()
+        row = None
+    status = refresh_service.refresh_status(db)
+    if row is None or not isinstance(row.summary, dict):
+        return {"refresh": status}
+    payload = dict(row.summary)
+    if "evidence" not in payload:
+        payload = _summary_with_evidence(payload, db, _stored_market_state(db, row.date))
+    payload["refresh"] = status
+    return payload
 
 
 @app.get("/api/summary/daily")
-def summary_daily(refresh_data: bool = False):
-    """Generate once per day from stored evidence; reject overlapping work promptly."""
-    if not refresh_data:
-        with SessionLocal() as cached_db:
-            cached = cached_db.query(MarketSummary).filter(MarketSummary.date == date.today()).first()
-            if cached:
-                return cached.summary
-    if not _summary_lock.acquire(blocking=False):
-        raise HTTPException(503, "A market summary is already being generated. Retry shortly.", headers={"Retry-After": "5"})
+def summary_daily(refresh_data: bool = False, x_admin_token: str | None = Header(default=None)):
+    """Serve saved evidence without a provider call on public reads."""
+    if refresh_data:
+        require_operator(x_admin_token)
     try:
-        db: Session = SessionLocal()
-        try:
-            today = date.today()
+        if refresh_data:
+            refresh_service.start_refresh("manual", _perform_refresh)
+        with SessionLocal() as db:
+            payload = _public_summary(db)
+    except Exception:
+        raise HTTPException(503, "Saved summary unavailable. Please retry shortly.") from None
+    if refresh_data:
+        payload["refresh"]["in_progress"] = True
+    return payload
 
-            existing_summary = db.query(MarketSummary).filter(MarketSummary.date == today).first()
-            if existing_summary and not refresh_data:
-                return existing_summary.summary
 
-            market_state = _get_or_compute_today_market_state(db, run_ingestion=refresh_data)
-            summary = generate_summary_with_guardrail(market_state)
-            dates = sorted({str(row["timestamp"])[:10] for row in market_state.get("evidence", {}).values() if row.get("timestamp")})
-            if dates:
-                summary["data_as_of"] = {"oldest": dates[0], "latest": dates[-1]}
-
-            if existing_summary:
-                existing_summary.summary = summary
-            else:
-                db.add(MarketSummary(date=today, summary=summary))
-            try:
-                db.commit()
-            except IntegrityError:
-                db.rollback()
-                existing_summary = db.query(MarketSummary).filter(MarketSummary.date == today).first()
-                if existing_summary:
-                    return existing_summary.summary
-                raise
-
-            return summary
-        finally:
-            db.close()
-
-    except Exception as e:
-        print("ERROR in /summary/daily:", type(e).__name__)
-        raise HTTPException(503, "Market summary generation failed. Please retry shortly.") from e
-    finally:
-        _summary_lock.release()
-
-@app.get("/debug/market_state")
+@app.get("/debug/market_state", dependencies=[Depends(require_operator)])
 def debug_market_state():
     db = SessionLocal()
     rows = db.query(MarketState).all()
@@ -270,7 +437,7 @@ def debug_market_state():
         for r in rows
     ]
 
-@app.get("/debug/summary")
+@app.get("/debug/summary", dependencies=[Depends(require_operator)])
 def debug_summary():
     db = SessionLocal()
     rows = db.query(MarketSummary).all()
@@ -346,10 +513,12 @@ def run_scenario(payload: ScenarioRunRequest) -> ScenarioRunResponse:
     """
     try:
         result = run_scenario_engine(payload.model_dump())
-    except (BundleValidationError, FileNotFoundError) as exc:
-        logging.getLogger(__name__).exception("Scenario model bundle unavailable")
+    except StateUnavailableError as exc:
+        raise HTTPException(status_code=503,detail=str(exc)) from None
+    except BundleValidationError:
+        logging.getLogger(__name__).warning("Scenario model bundle unavailable")
         raise HTTPException(
             status_code=503,
             detail="Scenario model bundle unavailable. Install or restore the verified release bundle, then retry.",
-        ) from exc
+        ) from None
     return ScenarioRunResponse(**result)

@@ -11,7 +11,7 @@ Note: GET /api/scenario is a separate live day-over-day market snapshot and
 must NOT be used for playground simulation.
 """
 
-from typing import Literal
+from typing import Literal, Any
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -133,6 +133,67 @@ class AssetProjections(BaseModel):
     oil: float = Field(..., description="Oil projected % change.")
 
 
+class InputContribution(BaseModel):
+    """One submitted scenario input's signed Ridge contribution."""
+
+    input_key: str
+    label: str
+    submitted_value: float
+    input_unit: str
+    contribution: float
+
+
+class AssetContributionDetail(BaseModel):
+    """Full-precision contribution decomposition for one asset result."""
+
+    unit: str
+    unrounded_total: float
+    displayed_total: float
+    contributions: list[InputContribution]
+    contribution_sum: float
+    reconciliation_error: float = Field(ge=0)
+    reconciliation_tolerance: float = Field(ge=0)
+    display_reconciliation_error: float = Field(ge=0)
+    display_rounding_tolerance: float = Field(ge=0)
+
+
+class AssetContributions(BaseModel):
+    """Contribution details keyed identically to ``asset_deltas``."""
+
+    sp500: AssetContributionDetail
+    nasdaq: AssetContributionDetail
+    ten_year_yield_bps: AssetContributionDetail
+    dxy: AssetContributionDetail
+    gold: AssetContributionDetail
+    oil: AssetContributionDetail
+
+
+class ConfidenceInputRange(BaseModel):
+    outside_scenario_inputs: list[str]
+
+
+class ConfidenceBaselineFreshness(BaseModel):
+    freshness_status: str
+    state_sample_date: str | None
+    calendar_age_days: int | None
+
+
+class ConfidenceWarning(BaseModel):
+    code: str
+    message: str
+
+
+class AssetConfidenceDetail(BaseModel):
+    """Qualitative Ridge diagnostics for one asset from this scenario run."""
+
+    overall_research_confidence: str
+    walk_forward_mae: float = Field(ge=0, allow_inf_nan=False)
+    walk_forward_rows: int = Field(gt=0)
+    input_range: ConfidenceInputRange
+    state_freshness: ConfidenceBaselineFreshness
+    warnings: dict[str, list[ConfidenceWarning]]
+
+
 class SectorProjections(BaseModel):
     """Projected sector % impacts for SectorHeatmap."""
 
@@ -153,10 +214,90 @@ class ScenarioContext(BaseModel):
     neutral_inputs: bool
 
 
+class TargetProjection(BaseModel):
+    baseline_prediction: float = Field(allow_inf_nan=False)
+    scenario_prediction: float = Field(allow_inf_nan=False)
+    incremental_scenario_effect: float = Field(allow_inf_nan=False)
+    unit: Literal["percent","basis_points"]
+    confidence: dict[str, Any]
+    model: dict[str, Any]
+    warnings: dict[str, Any]
+    drivers: dict[str, Any]
+
+
+class SnapshotMetadata(BaseModel):
+    snapshot_id: int
+    model_version: str
+    snapshot_schema_version: str
+    feature_schema_id: str
+    sample_date: str
+    state_cutoff_date: str
+    information_cutoff_at: str
+    refreshed_at: str
+    serving_age_seconds: float = Field(ge=0,allow_inf_nan=False)
+    completed_session_lag: int = Field(ge=0)
+    latest_completed_session_date: str
+    max_session_lag: int
+    max_age_days: int
+    warnings: list[dict[str, Any]]
+
+
+class CalculationInput(BaseModel):
+    """One submitted scenario input, echoed with its display metadata."""
+
+    label: str
+    value: float
+    unit: str
+
+
+class TargetCalculation(BaseModel):
+    """Auditable prediction arithmetic for one model target."""
+
+    label: str
+    unit: str
+    baseline_prediction: float
+    scenario_prediction: float
+    difference: float = Field(
+        ...,
+        description="Scenario prediction minus baseline prediction.",
+    )
+
+
+class CalculationDetails(BaseModel):
+    """Model identity, inputs, and target-level arithmetic for a scenario run."""
+
+    model_version: str
+    bundle_version: str
+    baseline_date: str
+    horizon_trading_days: int = Field(gt=0)
+    submitted_inputs: dict[str, CalculationInput]
+    targets: dict[str, TargetCalculation]
+
+
+class ScenarioWarning(BaseModel):
+    """User-facing warning preserved from model diagnostics."""
+
+    code: str
+    severity: Literal["low", "medium", "high"]
+    message: str
+
+
 class ScenarioRunResponse(BaseModel):
     """Simulation result consumed by ScenarioPage result panels."""
 
     context: ScenarioContext | None = None
+    calculation_details: CalculationDetails
+    warnings: list[ScenarioWarning] = Field(default_factory=list)
+    state: SnapshotMetadata
+    projections: dict[str, TargetProjection]
+
+    @model_validator(mode="after")
+    def require_all_targets(self):
+        expected={"sp500","nasdaq","ten_year_yield_bps","dxy","gold","oil",
+                  "technology","energy","financials","utilities","healthcare","consumer_discretionary"}
+        if set(self.projections)!=expected:
+            raise ValueError("All twelve target projections are required")
+        return self
 
     summary: str = Field(
         ...,
@@ -169,11 +310,22 @@ class ScenarioRunResponse(BaseModel):
     )
     confidence: ConfidenceLevel = Field(
         ...,
-        description="Confidence in the regime / projection call.",
+        description="Legacy aggregate confidence label. Use asset_confidence for Ridge results.",
     )
     asset_deltas: AssetProjections = Field(
         ...,
         description="Projected asset impacts (maps to delta cards).",
+    )
+    asset_confidence: dict[str, AssetConfidenceDetail] | None = Field(
+        default=None,
+        description="Same-run research confidence keyed by asset. It gives qualitative limitations.",
+    )
+    asset_contributions: AssetContributions = Field(
+        ...,
+        description=(
+            "Same-run Ridge input contributions for each displayed asset. "
+            "These are predictive associations, not causal effects."
+        ),
     )
     sector_impacts: SectorProjections = Field(
         ...,
@@ -184,34 +336,4 @@ class ScenarioRunResponse(BaseModel):
         description="Short paragraph explaining the drivers.",
     )
 
-    model_config = {
-        "json_schema_extra": {
-            "examples": [
-                {
-                    "summary": "This scenario suggests a mildly risk-off market environment.",
-                    "regime": "Liquidity Stress",
-                    "confidence": "Medium",
-                    "asset_deltas": {
-                        "sp500": -1.2,
-                        "nasdaq": -1.8,
-                        "ten_year_yield_bps": 15,
-                        "dxy": 0.7,
-                        "gold": 0.5,
-                        "oil": 2.1,
-                    },
-                    "sector_impacts": {
-                        "technology": -2.0,
-                        "energy": 1.4,
-                        "financials": -0.6,
-                        "utilities": 0.3,
-                        "healthcare": 0.1,
-                        "consumer_discretionary": -1.1,
-                    },
-                    "explanation": (
-                        "Higher VIX and oil prices usually create risk-off pressure. "
-                        "Technology is negatively affected, while energy benefits from higher oil prices."
-                    ),
-                }
-            ]
-        }
-    }
+    model_config = {"allow_inf_nan": False}

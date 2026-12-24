@@ -7,6 +7,7 @@ import requests
 from dotenv import load_dotenv
 
 from schemas.source_types import COINGECKO
+from services.dashboard_errors import DashboardDataError, provider_boundary
 
 
 COINGECKO_COIN_IDS = [
@@ -25,12 +26,13 @@ def _utc_now_naive():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+@provider_boundary
 def fetch_crypto_quotes():
     load_dotenv()
 
     api_key = os.getenv("COINGECKO_API_KEY")
     if not api_key:
-        raise RuntimeError("COINGECKO_API_KEY is missing from environment")
+        raise DashboardDataError("MISSING_COINGECKO_KEY")
 
     params = {
         "vs_currency": "usd",
@@ -56,7 +58,10 @@ def fetch_crypto_quotes():
     timestamp = _utc_now_naive()
     rows = []
 
-    for coin in response.json():
+    payload = response.json()
+    if not isinstance(payload, list) or {coin.get("id") for coin in payload} != set(COINGECKO_COIN_IDS) or len(payload) != len(COINGECKO_COIN_IDS):
+        raise DashboardDataError("INVALID_DATA")
+    for coin in payload:
         rows.append(
             {
                 "symbol": coin.get("symbol", "").upper(),
