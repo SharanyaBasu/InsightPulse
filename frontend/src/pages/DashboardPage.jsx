@@ -1,3 +1,5 @@
+import IntradayCard from "../components/Overview/IntradayCard";
+import { quoteCards } from "../components/Overview/intraday";
 import QuoteTape from "../components/Overview/QuoteTape";
 import Watchlist from "../components/Overview/Watchlist";
 import { useState } from "react";
@@ -22,15 +24,17 @@ import SectorTile from "../components/Overview/SectorTile";
 export default function DashboardPage() {
   const { overview, loading, error, refresh, refreshing } = useMarketData();
   const { summary, loading: summaryLoading, pending: summaryPending, error: summaryError, refresh: refreshSummary } = useDailySummary();
+  const [showQuotes, setShowQuotes] = useState(false);
   const [selectedAsset, setSelectedAsset] = useState(null);
   const chart = useAssetHistory(selectedAsset?.symbol);
   if (loading) return <TerminalLoader />;
   if (!overview) return <DataState error title="Market snapshot unavailable" message="We couldn't load the dashboard. Check your connection and try again." onRetry={refresh} loading={refreshing} />;
+  const quotes = showQuotes ? quoteCards(overview) : [];
   const sentiment = overview.sentiment || {};
   const movers = [...(overview.cross_asset || [])].filter(asset => asset.change_1d != null).sort((a, b) => Math.abs(b.change_1d) - Math.abs(a.change_1d)).slice(0, 6);
   return <div className="page-stack">
     <PageHeader eyebrow="Market intelligence" title="The market, in perspective." description="Start with the takeaway. Explore the moves behind it."><Link className="ui-button" to="/scenario">Test a scenario ↗</Link></PageHeader>
-    <QuoteTape />
+    <QuoteTape open={showQuotes} onToggle={() => setShowQuotes(value => !value)} hasCards={quotes.length > 0} />
     {error && <DataState error title="Refresh failed" message="Showing the previous market snapshot." onRetry={refresh} loading={refreshing} />}
     <div className="overview-lead">
       <MarketSummary summary={summary} loading={summaryLoading} pending={summaryPending} error={summaryError} onRetry={refreshSummary} />
@@ -41,9 +45,19 @@ export default function DashboardPage() {
         <div className="pulse-regime"><h3>Macro regime</h3>{overview.regime ? <RegimeLabel regime={overview.regime} /> : <p className="muted">Regime data unavailable.</p>}</div>
       </TerminalPanel>
     </div>
+    {quotes.length > 0 && <section id="quote-cards" aria-labelledby="quote-title" tabIndex={-1}>
+      <div className="section-heading">
+        <h2 id="quote-title">Intraday quotes</h2>
+        <span>TradingView · Update speed varies by market</span>
+      </div>
+      <div className="intraday-grid">
+        {quotes.map(asset => <IntradayCard key={asset.symbol} asset={asset} onInspect={setSelectedAsset} />)}
+      </div>
+      <p className="muted">Select a dated close for history. Analysis and scenarios use closing data.</p>
+    </section>}
     <div className="section-heading"><h2>Market snapshot</h2><span>Daily closes · Select a market to explore</span></div>
     {overview.market_cards?.length ? <div className="market-grid">{overview.market_cards.map(card => <MarketCard key={card.symbol} card={card} onClick={() => setSelectedAsset(card)} />)}</div> : <DataState title="No market quotes" message="Quotes will appear when the market feed has observations." />}
-    <Watchlist overview={overview} onInspect={setSelectedAsset}/>
+    <Watchlist overview={overview} onInspect={setSelectedAsset} showQuotes={showQuotes}/>
     <div className="section-heading"><h2>Behind the moves</h2><span>Macro context & market breadth</span></div>
     <div className="dashboard-grid">
       <TerminalPanel title="Largest daily moves">{movers.length ? movers.map(asset => <button className="mover-row" key={asset.symbol || asset.name} onClick={() => setSelectedAsset(asset)}><span>{asset.name}</span><strong style={{ color: asset.change_1d > 0 ? "var(--green)" : asset.change_1d < 0 ? "var(--red)" : "var(--text-soft)" }}>{asset.change_1d > 0 ? "+" : ""}{asset.change_1d.toFixed(2)}{asset.symbol === "slope_2s10s" ? " bps" : "%"} <span aria-hidden="true">↗</span></strong></button>) : <DataState title="No daily movers available" />}</TerminalPanel>

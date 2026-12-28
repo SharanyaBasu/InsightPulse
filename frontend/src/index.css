@@ -327,3 +327,41 @@ details > summary { cursor:pointer; padding:.45rem 0; }
 }
 .quote-controls a { color: var(--cyan); }
 .quote-tape iframe { display: block; width: 100%; height: 78px; border: 0; margin-top: 8px; }
+
+#quote-cards, .intraday-card { scroll-margin-top: 1rem; }
+.intraday-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .75rem;
+  margin: 1rem 0;
+}
+.intraday-card {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+}
+.intraday-card:target, .intraday-card:focus-visible { border-color: var(--green); }
+.intraday-card header, .intraday-card button {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: .4rem; flex-wrap: wrap; padding: .75rem 1rem;
+}
+.intraday-card h3 { font: 600 .9rem system-ui, sans-serif; }
+.intraday-card header span { font-size: .65rem; text-transform: uppercase; letter-spacing: .07em; }
+.streaming-quote { color: var(--green); }
+.delayed-quote { color: var(--amber); }
+.intraday-card iframe { display: block; border: 0; width: 100%; height: 70px; }
+.quote-tape iframe, .intraday-card iframe { color-scheme: normal; background: var(--panel); }
+.intraday-card button {
+  width: 100%; border: 0; border-top: 1px solid var(--panel-border);
+  background: transparent; color: var(--text-soft); font-size: .69rem;
+}
+.intraday-card button b { color: var(--text); }
+.intraday-card button:hover { background: var(--panel-hover); }
+@media (max-width: 1020px) {
+  .intraday-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .intraday-grid { grid-template-columns: minmax(0, 1fr); }
+  .watch-row { flex-wrap: wrap; }
+}
