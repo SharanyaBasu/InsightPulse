@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 
+import time
 import pandas as pd
 import yfinance as yf
 from threading import Lock
@@ -13,8 +14,15 @@ _DOWNLOAD_LOCK = Lock()
 
 def download_history(symbol, **kwargs):
     """Serialize Yahoo downloads because their shared result cache is not request-local."""
-    with _DOWNLOAD_LOCK:
-        return yf.download(symbol, threads=False, progress=False, timeout=15, **kwargs)
+    for attempt in range(3):
+        if attempt:
+            time.sleep(2 * attempt)
+        with _DOWNLOAD_LOCK:
+            frame = yf.download(symbol, threads=False, progress=False, timeout=15, **kwargs)
+        # yfinance returns an empty frame on transient upstream failures.
+        if not frame.empty:
+            return frame
+    return frame
 
 
 def extract_close(frame, symbol):

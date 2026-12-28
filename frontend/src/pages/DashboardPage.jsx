@@ -1,3 +1,4 @@
+import QuoteTape from "../components/Overview/QuoteTape";
 import Watchlist from "../components/Overview/Watchlist";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -29,6 +30,7 @@ export default function DashboardPage() {
   const movers = [...(overview.cross_asset || [])].filter(asset => asset.change_1d != null).sort((a, b) => Math.abs(b.change_1d) - Math.abs(a.change_1d)).slice(0, 6);
   return <div className="page-stack">
     <PageHeader eyebrow="Market intelligence" title="The market, in perspective." description="Start with the takeaway. Explore the moves behind it."><Link className="ui-button" to="/scenario">Test a scenario ↗</Link></PageHeader>
+    <QuoteTape />
     {error && <DataState error title="Refresh failed" message="Showing the previous market snapshot." onRetry={refresh} loading={refreshing} />}
     <div className="overview-lead">
       <MarketSummary summary={summary} loading={summaryLoading} pending={summaryPending} error={summaryError} onRetry={refreshSummary} />
@@ -39,7 +41,7 @@ export default function DashboardPage() {
         <div className="pulse-regime"><h3>Macro regime</h3>{overview.regime ? <RegimeLabel regime={overview.regime} /> : <p className="muted">Regime data unavailable.</p>}</div>
       </TerminalPanel>
     </div>
-    <div className="section-heading"><h2>Market snapshot</h2><span>Daily moves · Select a market to explore</span></div>
+    <div className="section-heading"><h2>Market snapshot</h2><span>Daily closes · Select a market to explore</span></div>
     {overview.market_cards?.length ? <div className="market-grid">{overview.market_cards.map(card => <MarketCard key={card.symbol} card={card} onClick={() => setSelectedAsset(card)} />)}</div> : <DataState title="No market quotes" message="Quotes will appear when the market feed has observations." />}
     <Watchlist overview={overview} onInspect={setSelectedAsset}/>
     <div className="section-heading"><h2>Behind the moves</h2><span>Macro context & market breadth</span></div>

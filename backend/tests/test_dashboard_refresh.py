@@ -257,3 +257,40 @@ def test_workflow_structure_bash_routing_and_independence(schedule,manual,event,
     result=subprocess.run([bash,"--noprofile","--norc","-e"],input=script,text=True,capture_output=True,timeout=15,
         env=dict(os.environ,DATABASE_URL="synthetic",EVENT_NAME=event,EVENT_SCHEDULE=schedule,MANUAL_MODE=manual))
     assert result.returncode==0 and expected in result.stdout,result.stderr
+
+
+def test_optional_feeds_allow_daily_analytics_and_preserve_missing_data(stored, monkeypatch):
+    monkeypatch.setenv("OPTIONAL_QUOTE_FEEDS", "1")
+    monkeypatch.delenv("COINGECKO_API_KEY", raising=False)
+    monkeypatch.delenv("FINNHUB_API_KEY", raising=False)
+    with stored.begin() as db:
+        db.query(EquityQuote).delete()
+        db.query(MarketSummary).delete()
+        db.query(CryptoQuote).update({CryptoQuote.timestamp: datetime(2026, 10, 1)})
+    callbacks = operations()
+    receipt, _ = worker.run_dashboard(now=NOW, session_factory=stored, operations=callbacks)
+    for kind in ("crypto_quotes", "equity_quotes"):
+        assert receipt["operations"][kind]["status"] == "NOT_CONFIGURED"
+        assert kind not in receipt["freshness"]["behind"]
+        callbacks[kind].assert_not_called()
+    callbacks["market_summary"].assert_called_once()
+    from services.calculation_service import calculate_metrics
+    with stored() as db:
+        metrics, inspected = calculate_metrics(db)
+        assert inspected == 2
+        ratio = next(m for m in metrics if m["metric_name"] == "btc_eth_ratio")
+        assert "market_data" in ratio["source_dependencies"]
+    monkeypatch.setenv("FINNHUB_API_KEY", "configured")
+    plan = worker.inspect_dashboard(now=NOW, session_factory=stored)
+    assert "equity_quotes" in plan["behind"] and plan["due"]["equity_quotes"]
+
+
+def test_transient_empty_yahoo_download_retries_only_that_symbol(monkeypatch):
+    import pandas as pd
+    from providers import yahoo_provider
+    frame = pd.DataFrame({"Close":[5.0]})
+    fetch = Mock(side_effect=[pd.DataFrame(), frame])
+    monkeypatch.setattr(yahoo_provider.yf, "download", fetch)
+    monkeypatch.setattr(yahoo_provider.time, "sleep", lambda _: None)
+    assert yahoo_provider.download_history("^VIX") is frame
+    assert fetch.call_count == 2
