@@ -38,7 +38,7 @@ restoration evidence. For Scenario Playground PostgreSQL setup, run
 explicit migration with `--apply` only against the intended database. See
 `scenario_modeling/CURRENT_MARKET_STATE_HANDOFF.md` for the separate refresh setup.
 
-Both refresh workflows are scheduler-ready, not deployed by this implementation.
+GitHub Actions runs the two refresh workers independently. See the [scheduled updates guide](RELEASE.md#scheduled-updates) for credentials, data timing and recovery.
 See `backend/DASHBOARD_REFRESH_HANDOFF.md` for dashboard setup and
 `backend/FINAL_DELIVERY_REVIEW.md` for the exact PR inventory, validation evidence
 and public-deployment gates. Do not enable scheduled writes before operator setup.

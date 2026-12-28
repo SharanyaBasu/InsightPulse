@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import statistics
 from datetime import datetime, time, timedelta, timezone
 
@@ -315,7 +316,8 @@ def _calculate_market_asset_metrics(metrics, market_rows):
 def calculate_metrics(db) -> tuple[list[dict], int]:
     market_rows = db.query(MarketData).order_by(MarketData.date).all()
     macro_rows = db.query(MacroData).order_by(MacroData.date).all()
-    crypto_rows = (
+    use_daily = os.getenv("OPTIONAL_QUOTE_FEEDS") == "1" and not os.getenv("COINGECKO_API_KEY")
+    crypto_rows = [] if use_daily else (
         db.query(CryptoQuote)
         .filter(CryptoQuote.symbol.in_(["BTC", "ETH"]))
         .order_by(CryptoQuote.timestamp)

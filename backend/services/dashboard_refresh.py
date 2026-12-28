@@ -3,6 +3,7 @@ import contextlib
 from datetime import UTC, datetime, time, timedelta
 import io
 import math
+import os
 
 from sqlalchemy import func, select, text
 
@@ -15,6 +16,7 @@ from scenario_modeling.src.current_state_timing import _calendar, _fed_days
 from services.dashboard_errors import safe_error
 
 CRYPTO_SYMBOLS = ("BTC", "ETH", "SOL", "BNB", "XRP")
+QUOTE_KEYS = {"equity_quotes": "FINNHUB_API_KEY", "crypto_quotes": "COINGECKO_API_KEY"}
 JOBS = {"market_data": "market_data_refresh", "macro_data": "macro_data_refresh",
         "equity_quotes": "equity_quotes_refresh", "crypto_quotes": "crypto_quotes_refresh"}
 
@@ -58,6 +60,8 @@ def inspect_dashboard(*, now, session_factory=None):
     fed = _fed_days(start, period)
     expected_fed = fed[-1]
     components, plan = {}, {}
+    disabled = {name for name, key in QUOTE_KEYS.items()
+                if os.getenv("OPTIONAL_QUOTE_FEEDS") == "1" and not os.getenv(key)}
     try:
         factory = session_factory or SessionLocal
         with factory() as db:
@@ -101,6 +105,10 @@ def inspect_dashboard(*, now, session_factory=None):
         last_macro = runs.get(JOBS["macro_data"])
         plan["macro_data"] = not macro_current or last_macro is None or _instant(last_macro).astimezone(NY).date() < expected_fed
         for name, symbols in (("equity_quotes", FINNHUB_SYMBOLS), ("crypto_quotes", CRYPTO_SYMBOLS)):
+            if name in disabled:
+                components[name] = dict(enabled=False, current=None)
+                plan[name] = False
+                continue
             rows = quotes[name]
             threshold = expected if name == "equity_quotes" else datetime.combine(period, time(20), NY)
             valid = set(rows) == set(symbols) and all(row.price is not None and math.isfinite(row.price)
@@ -110,10 +118,11 @@ def inspect_dashboard(*, now, session_factory=None):
             components[name] = dict(current=valid, symbols=len(rows), oldest_snapshot_at=
                 min(_instant(row.timestamp) for row in rows.values()).isoformat() if rows else None)
             plan[name] = not valid
-        inputs = [_instant(stamp) for job, stamp in runs.items() if job in JOBS.values()]
+        active_jobs = {job for name, job in JOBS.items() if name not in disabled}
+        inputs = [_instant(stamp) for job, stamp in runs.items() if job in active_jobs]
         # Audit logging can fail AFTER a data commit. Never infer input freshness
         # solely from successful-run logs and then publish yesterday's metrics.
-        inputs.extend(_instant(row.timestamp) for rows in quotes.values() for row in rows.values())
+        inputs.extend(_instant(row.timestamp) for name, rows in quotes.items() if name not in disabled for row in rows.values())
         if market is not None and len(bar_close) == 1:
             inputs.append(bar_close.iloc[0].to_pydatetime())
         if macro is not None:
@@ -126,7 +135,7 @@ def inspect_dashboard(*, now, session_factory=None):
             generated_on=summary_day.isoformat() if summary_day else None, validation=summary_validation)
     except Exception:
         return dict(status="UNAVAILABLE", attention_required=True, code="DASHBOARD_STORAGE_OR_VALIDATION_FAILED")
-    behind = [name for name, record in components.items() if not record["current"]]
+    behind = [name for name, record in components.items() if name not in disabled and not record["current"]]
     # Allow the bounded evening attempts; the morning check alerts on any missed
     # nightly work. Weekends still require crypto/state/summary, not new equities.
     grace = local.date() == period and local.hour >= 20
@@ -177,7 +186,9 @@ def run_dashboard(*, now=None, scheduled=False, check_only=False, session_factor
             results[name] = dict(status=status, code=error.code, message=str(error))
             failed = True
     for name in JOBS:
-        if before["due"][name]: execute(name)
+        if before["components"][name].get("enabled") is False:
+            results[name] = dict(status="NOT_CONFIGURED")
+        elif before["due"][name]: execute(name)
         else: results[name] = dict(status="ALREADY_CURRENT")
     for name in ("calculated_metrics", "market_state", "market_summary"):
         if failed:

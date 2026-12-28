@@ -133,3 +133,21 @@ test('dashboard to comparison journey updates the selected series and period', a
   await expect(page.getByText(/21 observations/)).toBeVisible();
   await expect(page.getByLabel('Analysis window')).toContainText('21');
 });
+
+test('intraday prices load on request and stay separate from daily closes', async ({ page }) => {
+  await mock(page);
+  let requests = 0;
+  await page.route('https://www.tradingview-widget.com/embed-widget/ticker-tape/**', route => {
+    requests++;
+    return route.fulfill({contentType: 'text/html', body: '<div>quote stream</div>'});
+  });
+  await page.goto('/');
+  const show = page.getByRole('button', { name: 'Show live quotes' });
+  await expect(show).toBeVisible();
+  expect(requests).toBe(0);
+  await show.click();
+  await expect(page.frameLocator('#intraday iframe').getByText('quote stream')).toBeVisible();
+  await expect(page.getByText(/Daily closes/)).toBeVisible();
+  await page.getByRole('button', { name: 'Hide live quotes' }).click();
+  await expect(page.locator('#intraday iframe')).toHaveCount(0);
+});

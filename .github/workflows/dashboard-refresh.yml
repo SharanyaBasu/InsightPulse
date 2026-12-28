@@ -20,6 +20,7 @@ concurrency:
 jobs:
   refresh:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.DASHBOARD_REFRESH_ENABLED == 'true'
+    environment: ip-dashboard
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -38,8 +39,10 @@ jobs:
       - name: Refresh or inspect dashboard independently
         working-directory: backend
         env:
+          SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
           DATABASE_URL: ${{ secrets.DASHBOARD_DATABASE_URL }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          OPTIONAL_QUOTE_FEEDS: '1'
           FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -47,6 +50,12 @@ jobs:
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           MANUAL_MODE: ${{ inputs.mode }}
         run: |
+          if [[ "$DATABASE_URL" == postgresql* ]]; then
+            : "${SUPABASE_CA_CERT:?Missing database CA certificate}"
+            export PGSSLROOTCERT="$RUNNER_TEMP/supabase.crt"
+            printf '%s\n' "$SUPABASE_CA_CERT" > "$PGSSLROOTCERT"
+            export PGSSLMODE=verify-full
+          fi
           if [[ -z "$DATABASE_URL" ]]; then
             echo "::error::Set DASHBOARD_DATABASE_URL for the dashboard worker."
             exit 1

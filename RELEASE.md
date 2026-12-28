@@ -31,6 +31,21 @@ See [sensitivity and explanations](markdown_files/scenario_modeling/15_EXPLANATI
 - The API rejects missing or incompatible snapshots and returns 503 when data exceeds the default limits of two completed sessions or seven days. The public refresh button reads the latest saved summary.
 - Use managed HTTPS, ingress request size and rate limits, trusted proxy configuration, provider spending controls and error monitoring. The single-process limiter adds a second layer. Confirm redistribution rights before making market data public.
 
+## Scheduled updates
+
+Run the dashboard and scenario workflows from the default branch. Leave the Render service read-only with its in-process scheduler off. Restrict both Actions environments to the protected main branch. Store the following in **environment secrets**.
+
+| Environment | Secrets |
+| --- | --- |
+| ip-dashboard | DASHBOARD_DATABASE_URL, FRED_API_KEY, GEMINI_API_KEY, SUPABASE_CA_CERT |
+| ip-scenario | SCENARIO_DATABASE_URL, FRED_API_KEY, SUPABASE_CA_CERT |
+
+Use separate limited PostgreSQL logins, the session pooler and verified TLS. The scenario login can read and append validated snapshots. The dashboard login reads and refreshes the other tables. The public app can only read them. Supply the Supabase root certificate in PEM format. Store no database admin password in Actions.
+
+The dashboard workflow marks missing FINNHUB_API_KEY and COINGECKO_API_KEY feeds as NOT_CONFIGURED. If these keys are added to ip-dashboard, their feeds become required for the corresponding runs. Without CoinGecko the BTC/ETH ratio uses the daily market closes. The optional TradingView frame on Overview opens only on request. It has its own quote timing, may include delayed prices and does not feed closing prices into analytics.
+
+After the US close the workers check for due work during the New York evening. The scenario worker also checks freshness at 12:43 UTC and the dashboard at 12:49 UTC. Check GitHub Actions for failed jobs and annotations. To recover, choose the affected workflow, main, Run workflow and refresh. Check mode only reads dates and receipts. A successful job can still report a fallback summary or a pending publication during the evening grace period. Review the dates in the receipt. Set the corresponding repository variable to false to pause scheduled and manual runs.
+
 ## Delivery and rollback
 
 Build from the repository root. The container serves React and FastAPI from one origin. Local databases, credentials and preview fixtures are excluded.
