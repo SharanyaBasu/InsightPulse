@@ -24,22 +24,43 @@ for (const width of [1440, 768, 390, 320]) {
   });
 }
 
-test('help keeps keyboard focus in the dialog and restores the opener', async ({ page }) => {
+test('navigation uses links without global shortcuts or the help dialog', async ({ page }) => {
   await mock(page);
-  await page.setViewportSize({ width: 320, height: 900 });
-  await page.goto('/scenario');
-  await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  const close = dialog.getByRole('button', { name: /Close/ });
-  await expect(close).toBeFocused();
-  for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
-    await page.keyboard.press(key);
-    await expect(close).toBeFocused();
-  }
-  await page.keyboard.press('Escape');
-  await expect(dialog).not.toBeVisible();
-  await expect(page.getByRole('button', { name: 'Keyboard shortcuts' })).toBeFocused();
+  await page.goto('/');
+  await expect(page.getByRole('heading', {name:'What moved markets?'})).toBeVisible();
+  const nav = page.getByRole('navigation');
+  await expect(nav.getByRole('link')).toHaveCount(6);
+  await expect(nav.getByRole('button')).toHaveCount(0);
+  await page.keyboard.press('?');
+  await page.keyboard.press('5');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/\/$/);
+  await nav.getByRole('link', {name:'SECTORS'}).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', {name:/Regional performance/})).toBeVisible();
+});
+
+test('overview consolidates signals and keeps detailed comparisons on their tabs', async ({ page }) => {
+  await mock(page);
+  const data = {...overview, market_cards:[...overview.market_cards,
+      {symbol:'gold',name:'Gold',price:2000,observed_on:'2026-03-21',change_1d:-0.52},
+      {symbol:'oil',name:'Oil',price:64,observed_on:'2026-03-20',change_1d:4.9}],
+    regime:{regime:'Growth Regime', confidence:'Low', description:'Volatility contained.'},
+    correlations:[{pair:'S&P 500 vs DXY', key:'spx_vs_dxy', correlation:0.41, label:'Positive'}]};
+  await page.route('**/api/overview', route => route.fulfill({json:data}));
+  await page.goto('/');
+  const brief = page.getByRole('region', {name:'Daily brief'});
+  await expect(brief.getByText('The S&P 500 rose 0.30%, while gold fell 0.52%.')).toBeVisible();
+  await expect(brief.getByText('Balanced')).toBeVisible();
+  await expect(brief.getByText('Growth', {exact:true})).toBeVisible();
+  await expect(brief.getByText(/Equities up/)).not.toBeVisible();
+  await brief.getByText('Explore drivers, risks and sources').click();
+  await expect(brief.getByText(/Equities up/)).toBeVisible();
+  await expect(brief.getByText('Equities rise as gold retreats')).toBeVisible();
+  await expect(brief.getByText('Volatility contained.')).toBeVisible();
+  await expect(page.getByRole('heading',{name:/Regional performance|Sector performance|Key correlations|Market pulse/})).toHaveCount(0);
+  await page.getByRole('link', {name:'CROSS-ASSET'}).click();
+  await expect(page.getByText('S&P 500 vs DXY', {exact:true})).toBeVisible();
 });
 
 test('history dialog opens from keyboard, reports failure, retries and restores focus', async ({ page }) => {
@@ -86,7 +107,7 @@ test('overview retry recovers and failed refresh preserves quotes', async ({ pag
   await expect(page.getByRole('button', { name: 'View S&P 500 history' })).toBeVisible();
   fail = true;
   await page.locator('main').focus();
-  await page.keyboard.press('r');
+  await page.getByRole('button', { name:'Check prices' }).click();
   await expect(page.getByText('Showing the previous market snapshot.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'View S&P 500 history' })).toBeVisible();
 });
@@ -142,14 +163,16 @@ test('intraday prices load on request and stay separate from daily closes', asyn
     return route.fulfill({contentType: 'text/html', body: '<div>quote stream</div>'});
   });
   await page.goto('/');
-  const show = page.getByRole('button', { name: 'Show live quotes' });
+  const show = page.getByRole('button', { name: 'Intraday quotes' });
   await expect(show).toBeVisible();
   expect(requests).toBe(0);
   await show.click();
-  await expect(page.frameLocator('#intraday iframe').getByText('quote stream')).toBeVisible();
-  await expect(page.getByText(/Daily closes/)).toBeVisible();
-  await page.getByRole('button', { name: 'Hide live quotes' }).click();
-  await expect(page.locator('#intraday iframe')).toHaveCount(0);
+  await expect(page.frameLocator('.intraday-card iframe').getByText('quote stream')).toBeVisible();
+  await expect(page.locator('iframe')).toHaveCount(1);
+  await expect(page.locator('.market-card')).toHaveCount(0);
+  await expect(page.locator('iframe[src*="ticker-tape"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Daily closes', exact: true }).click();
+  await expect(page.locator('iframe')).toHaveCount(0);
 });
 
 test('quote cards label exact instruments and leave closing history unchanged', async ({ page }) => {
@@ -168,8 +191,7 @@ test('quote cards label exact instruments and leave closing history unchanged', 
   await page.getByText('Star assets to follow them here').click();
   await page.getByRole('button',{name:'☆ Bitcoin'}).click();
   await expect(page.locator('.intraday-card')).toHaveCount(0);
-  await page.getByRole('button',{name:'Show live quotes'}).click();
-  await page.getByRole('link',{name:'Jump to quote cards ↓'}).click();
+  await page.getByRole('button',{name:'Intraday quotes'}).click();
   await expect(page.locator('.intraday-card')).toHaveCount(2);
   const crypto = page.getByRole('article',{name:'Bitcoin intraday'});
   await expect(crypto).toContainText('Streaming');
@@ -178,8 +200,6 @@ test('quote cards label exact instruments and leave closing history unchanged', 
   const fund = page.getByRole('article',{name:'Europe intraday'});
   await expect(fund).toContainText('Delayed');
   await expect(fund.locator('iframe')).toHaveAttribute('src', /AMEX%3AVGK/);
-  await expect(page.getByRole('button',{name:'View S&P 500 history'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'View Europe history'})).toBeVisible();
   await page.setViewportSize({width:320,height:800});
   await expect.poll(() => page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await page.getByRole('link',{name:'Jump to Bitcoin intraday quote'}).click();
@@ -187,6 +207,8 @@ test('quote cards label exact instruments and leave closing history unchanged', 
   await crypto.getByRole('button').click();
   await expect(page.getByRole('dialog')).toContainText('Bitcoin · History');
   await page.keyboard.press('Escape');
-  await page.getByRole('button',{name:'Hide live quotes'}).click();
+  await page.getByRole('button',{name:'Daily closes',exact:true}).click();
   await expect(page.locator('iframe')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'View S&P 500 history'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'View Europe history'})).toBeVisible();
 });

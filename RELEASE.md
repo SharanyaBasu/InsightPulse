@@ -2,7 +2,7 @@
 
 ## Run the offline demo
 
-Install the Python and Node dependencies and the pinned Ridge bundle as described in the README. Then run these commands from the repository root.
+Follow [Run locally](README.md#run-locally) for a first installation. To rebuild and restart an existing preview, run these commands from the repository root after stopping the previous process.
 
 ~~~sh
 (cd frontend && npm ci && npm run build)
@@ -25,7 +25,7 @@ See [sensitivity and explanations](markdown_files/scenario_modeling/15_EXPLANATI
 
 ## Production setup
 
-- Back up the target database and test restoration in isolation. Use the README checks for migrations 001 and 002. Confirm the absence of the new tables before applying [migration 003](backend/migrations/003_refresh_jobs.sql) once as the migration owner. Review server grants, identity sequence permissions and row policies. Confirm browser roles have no database access.
+- Back up the target database and test restoration in isolation. Use the [database checks](docs/DEVELOPMENT.md#database-and-refresh-setup) for migrations 001 and 002. Confirm the absence of the new tables before applying [migration 003](backend/migrations/003_refresh_jobs.sql) once as the migration owner. Review server grants, identity sequence permissions and row policies. Confirm browser roles have no database access.
 - Supply a TLS-verified PostgreSQL DATABASE_URL at runtime through the hosting secret manager. Use read-only access for the public service. Leave ADMIN_TOKEN unset to keep administrative endpoints closed. Keep provider credentials in the workers.
 - Configure the [dashboard](backend/DASHBOARD_REFRESH_HANDOFF.md) and [scenario](scenario_modeling/CURRENT_MARKET_STATE_HANDOFF.md) workflows independently. Enable each with its own repository variable, DASHBOARD_REFRESH_ENABLED or SCENARIO_REFRESH_ENABLED, set to true after provisioning and testing. Leave REFRESH_SCHEDULER=0 for Actions. A standalone installation can opt into the in-app scheduler instead. Scheduled and manual dashboard refreshes share a database lease. Check-only mode performs no writes. Inspect receipts after activation and the next scheduled check.
 - The API rejects missing or incompatible snapshots and returns 503 when data exceeds the default limits of two completed sessions or seven days. The public refresh button reads the latest saved summary.
@@ -42,7 +42,7 @@ Run the dashboard and scenario workflows from the default branch. Leave the Rend
 
 Use separate limited PostgreSQL logins, the session pooler and verified TLS. The scenario login can read and append validated snapshots. The dashboard login reads and refreshes the other tables. The public app can only read them. Supply the Supabase root certificate in PEM format. Store no database admin password in Actions.
 
-The dashboard workflow marks missing FINNHUB_API_KEY and COINGECKO_API_KEY feeds as NOT_CONFIGURED. If these keys are added to ip-dashboard, their feeds become required for the corresponding runs. Without CoinGecko the BTC/ETH ratio uses the daily market closes. On Overview, **Show live quotes** loads TradingView’s ticker and six embedded cards. The EUR/USD, BTC/USD and ETH/USD cards stream prices. The VGK, EWJ and EEM cards display delayed quotes. Each feed updates at the provider’s cadence. Closing history, analytics and model inputs continue to use stored daily observations. **Hide live quotes** closes all seven frames.
+The dashboard workflow marks missing FINNHUB_API_KEY and COINGECKO_API_KEY feeds as NOT_CONFIGURED. If these keys are added to ip-dashboard, their feeds become required for the corresponding runs. Without CoinGecko the BTC/ETH ratio uses the daily market closes. On Overview, choose **Intraday quotes** under **Market prices** to load six TradingView cards. The EUR/USD, BTC/USD and ETH/USD cards stream prices. The VGK, EWJ and EEM cards display delayed quotes. Each feed updates at the provider’s cadence. Closing history, analytics and model inputs continue to use stored daily observations. Switching back to **Daily closes** unloads the six frames and restores the daily cards.
 
 After the US close the workers check for due work during the New York evening. The scenario worker also checks freshness at 12:43 UTC and the dashboard at 12:49 UTC. Check GitHub Actions for failed jobs and annotations. To recover, choose the affected workflow, main, Run workflow and refresh. Check mode only reads dates and receipts. A successful job can still report a fallback summary or a pending publication during the evening grace period. Review the dates in the receipt. Set the corresponding repository variable to false to pause scheduled and manual runs.
 
