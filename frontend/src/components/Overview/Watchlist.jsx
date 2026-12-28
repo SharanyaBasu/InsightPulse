@@ -1,3 +1,4 @@
+import { intradayFeeds } from "./intraday";
 import { useState } from "react";
 import { numberLabel, assetUnit } from "../../context/chartData";
 import TerminalPanel from "../Terminal/TerminalPanel";
@@ -10,7 +11,7 @@ function load() {
   } catch { return []; }
 }
 
-export default function Watchlist({overview, onInspect}) {
+export default function Watchlist({overview, onInspect, showQuotes}) {
   const [stars, setStars] = useState(load);
   const [warning, setWarning] = useState(false);
   const assets = new Map([...(overview.cross_asset || []), ...(overview.market_cards || [])]
@@ -27,9 +28,11 @@ export default function Watchlist({overview, onInspect}) {
       return <div className="watch-row" key={symbol}>
         <button className="ui-button" aria-label={"Remove " + (item?.name || symbol)} onClick={() => toggle(symbol)}>★</button>
         {item ? <button className="mover-row" onClick={() => onInspect(item)}>
-          <span>{item.name} · {item.observed_on || "Date unavailable"}</span>
+          <span>{item.name} · Close · {item.observed_on || "Date unavailable"}</span>
           <span>{Number.isFinite(item.price) ? numberLabel(item.price) : "—"} {assetUnit(symbol)} · {Number.isFinite(item.change_1d) ? numberLabel(item.change_1d) + (symbol === "slope_2s10s" ? " bps" : "%") : "—"} 1D ↗</span>
         </button> : <span>{symbol} · Quote unavailable</span>}
+        {showQuotes && item && intradayFeeds.has(symbol) &&
+          <a className="ui-button" href={`#quote-${symbol}`} aria-label={`Jump to ${item.name} intraday quote`}>Quote ↑</a>}
       </div>;
     })}
     <details><summary>{stars.length ? "Edit watchlist" : "Star assets to follow them here"}</summary>

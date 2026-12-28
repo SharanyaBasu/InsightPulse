@@ -137,7 +137,7 @@ test('dashboard to comparison journey updates the selected series and period', a
 test('intraday prices load on request and stay separate from daily closes', async ({ page }) => {
   await mock(page);
   let requests = 0;
-  await page.route('https://www.tradingview-widget.com/embed-widget/ticker-tape/**', route => {
+  await page.route('https://www.tradingview-widget.com/**', route => {
     requests++;
     return route.fulfill({contentType: 'text/html', body: '<div>quote stream</div>'});
   });
@@ -150,4 +150,43 @@ test('intraday prices load on request and stay separate from daily closes', asyn
   await expect(page.getByText(/Daily closes/)).toBeVisible();
   await page.getByRole('button', { name: 'Hide live quotes' }).click();
   await expect(page.locator('#intraday iframe')).toHaveCount(0);
+});
+
+test('quote cards label exact instruments and leave closing history unchanged', async ({ page }) => {
+  const daily = {
+    ...overview,
+    cross_asset: [
+      {symbol:'bitcoin', name:'Bitcoin', price:90000, observed_on:'2026-03-20'},
+      {symbol:'vgk', name:'Fund', price:13, observed_on:'2026-03-20'},
+      {symbol:'usd_index', name:'DXY', price:97},
+    ],
+  };
+  await page.route('**/api/**', route => route.fulfill({json: route.request().url().endsWith('/overview') ? daily : []}));
+  await page.route('https://www.tradingview-widget.com/**', route =>
+    route.fulfill({contentType:'text/html', body:'<span>Embedded prices</span>'}));
+  await page.goto('/');
+  await page.getByText('Star assets to follow them here').click();
+  await page.getByRole('button',{name:'☆ Bitcoin'}).click();
+  await expect(page.locator('.intraday-card')).toHaveCount(0);
+  await page.getByRole('button',{name:'Show live quotes'}).click();
+  await page.getByRole('link',{name:'Jump to quote cards ↓'}).click();
+  await expect(page.locator('.intraday-card')).toHaveCount(2);
+  const crypto = page.getByRole('article',{name:'Bitcoin intraday'});
+  await expect(crypto).toContainText('Streaming');
+  await expect(crypto).toContainText('90,000.00');
+  await expect(crypto.locator('iframe')).toHaveAttribute('src', /BITSTAMP%3ABTCUSD/);
+  const fund = page.getByRole('article',{name:'Europe intraday'});
+  await expect(fund).toContainText('Delayed');
+  await expect(fund.locator('iframe')).toHaveAttribute('src', /AMEX%3AVGK/);
+  await expect(page.getByRole('button',{name:'View S&P 500 history'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'View Europe history'})).toBeVisible();
+  await page.setViewportSize({width:320,height:800});
+  await expect.poll(() => page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await page.getByRole('link',{name:'Jump to Bitcoin intraday quote'}).click();
+  await expect(crypto).toBeFocused();
+  await crypto.getByRole('button').click();
+  await expect(page.getByRole('dialog')).toContainText('Bitcoin · History');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Hide live quotes'}).click();
+  await expect(page.locator('iframe')).toHaveCount(0);
 });
