@@ -9,7 +9,7 @@ SECTOR_COLS = [
 REGIME_DESCRIPTIONS = {
     "Growth Regime": "Risk assets supported — volatility contained and cross-asset signals skew risk-on.",
     "Inflationary Regime": "Rates and inflation-sensitive assets dominate — watch gold/yield and commodity correlations.",
-    "Liquidity Stress": "Volatility elevated and defensive correlations strengthening — risk assets under pressure.",
+    "Liquidity Stress": "Stress signals outweigh growth and inflation signals in the cross-asset model.",
     "Transitional / Unstable": "Mixed macro signals — correlations and dispersion do not point to a single stable regime.",
 }
 

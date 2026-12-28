@@ -170,22 +170,37 @@ main { scroll-behavior: smooth; }
 .brief-meta button, .check-prices { padding: .35rem 0; color: var(--cyan); font-size: .7rem; background: transparent; border: 0; }
 .brief-meta button:hover, .check-prices:hover { text-decoration: underline; }
 .brief-headline { max-width: 70ch; margin: 0; font: 600 clamp(1.13rem, 1.8vw, 1.5rem)/1.35 system-ui, sans-serif; text-wrap: pretty; }
-.brief-signals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 1.2rem 0 0; gap: 1rem; }
-.brief-signals div + div { border-left: 1px solid var(--panel-border); padding-left: 1.25rem; }
-.brief-signals dt { font-size: .74rem; color: var(--text-mute); }
-.brief-signals dd { margin: .25rem 0 0; font: 600 1.05rem system-ui, sans-serif; }
-.brief-drivers { color: var(--text-soft); font-size: .8rem; line-height: 1.75; }
-.brief-drivers span { display: block; }
+.takeaway-panel .panel-body { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.brief-signals { display: grid; grid-template-columns: 1fr 1fr 1.25fr; margin: 1.15rem 0 0; gap: 1rem; }
+.brief-signals:empty, .briefing-grid:empty { display: none; }
+.brief-signals div + div { border-left: 1px solid var(--panel-border); padding-left: 1rem; }
+.brief-signals dt, .brief-section h3, .brief-mood > div, .brief-pairs strong {
+  text-transform: uppercase; letter-spacing: .07em; font-size: .7rem; color: var(--text-mute); font-weight: 600;
+}
+.brief-signals dd { display: flex; align-items: baseline; flex-wrap: wrap; gap: .3rem .7rem; margin: .3rem 0 0; font: 600 1.05rem system-ui, sans-serif; }
+.brief-signals small { font: 500 .8rem monospace; color: var(--cyan); }
+.brief-signals .signal-note { display: block; color: var(--text-soft); font: 400 .75rem/1.55 monospace; }
+.brief-indicators, .brief-pairs { display: flex; align-items: baseline; flex-wrap: wrap; gap: .45rem 1.4rem; }
+.brief-indicators { border-block: 1px solid var(--panel-border); margin-top: 1rem; padding-block: .8rem; color: var(--text-mute); font-size: .75rem; }
+.brief-indicators b { font-weight: 500; color: var(--text); }
+.brief-pairs { flex-basis: 100%; }
+.brief-section, .brief-mood { margin-top: .85rem; min-width: 0; }
+.brief-section h3 { color: var(--cyan); }
+.brief-mood strong { color: var(--text); margin-left: .45rem; }
+.takeaway-panel .claim { margin-bottom: 0; }
+.takeaway-panel .claim > summary { padding: .32rem 0; }
+.takeaway-panel .narrative-details { margin-top: .65rem; padding-top: .35rem; }
+@media (max-width: 850px) {
+  .brief-signals { grid-template-columns: 1fr; gap: .7rem; }
+  .brief-signals div + div { border: none; padding: 0; }
+  .takeaway-panel .briefing-grid { grid-template-columns: 1fr; gap: 0; }
+}
 .pair-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem; }
 .prices { display: grid; gap: .75rem; }
 .prices .section-heading { align-items: center; padding-top: 0; }
 .prices p { margin: 0; }
 .quote-controls { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
 @media (max-width: 600px) {
-  .brief-signals { grid-template-columns: 1fr; gap: .6rem; }
-  .brief-signals div { display: flex; align-items: baseline; justify-content: space-between; gap: .7rem; }
-  .brief-signals div + div { border: none; padding: 0; }
-  .brief-signals dd { margin: 0; text-align: right; font-size: .93rem; }
   .quote-controls .ui-button { padding-inline: .6rem; }
 }
 .narrative-details { margin-top: 1rem; border-top: 1px solid var(--panel-border); padding-top: 0.85rem; }
@@ -202,7 +217,8 @@ main { scroll-behavior: smooth; }
 .claim-evidence strong { color: var(--text); font-size: 0.75rem; }
 .claim-id { font-size: 0.65rem; }
 .claim-note { margin: 0.35rem 0 0.55rem; color: var(--text-mute); font-size: 0.72rem; line-height: 1.45; }
-.briefing-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+.briefing-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 1.25rem; }
+.briefing-grid > :only-child { grid-column: 1 / -1; }
 .section-heading { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; padding-top: 0.5rem; }
 .section-heading h2 { font: 600 1.1rem system-ui, sans-serif; }
 .section-heading span { color: var(--text-mute); font-size: 0.7rem; }

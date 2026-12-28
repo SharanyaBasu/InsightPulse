@@ -33,7 +33,7 @@ export default function DashboardPage() {
     </PageHeader>
     {error && <DataState error title="Refresh failed" message="Showing the previous market snapshot." onRetry={refresh} loading={refreshing} />}
     <MarketSummary summary={summary} loading={summaryLoading} pending={summaryPending}
-      error={summaryError} onRetry={refreshSummary} sentiment={overview.sentiment} regime={overview.regime} cards={overview.market_cards} />
+      error={summaryError} onRetry={refreshSummary} overview={overview} />
 
     <section aria-labelledby="prices-title" className="prices">
       <div className="section-heading">
