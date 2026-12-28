@@ -1,3 +1,4 @@
+import RegimeLabel from "./RegimeLabel";
 import TerminalPanel from "../Terminal/TerminalPanel";
 
 function bulletText(item) {
@@ -171,7 +172,7 @@ function MoodStrip({ mood, evidence }) {
       }}
     >
       <span style={{ color: "var(--text-mute)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
-        5D Mood
+        5-day mood
       </span>
       <span style={{ color, fontWeight: 700 }}>{label}</span>
       <span className="muted">Qualitative signal</span>
@@ -182,25 +183,6 @@ function MoodStrip({ mood, evidence }) {
           ))}
         </div>
       )}
-    </div>
-  );
-}
-
-function ParagraphFallback({ text }) {
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "flex-start",
-        gap: "0.5rem",
-        fontSize: "0.82rem",
-        lineHeight: 1.6,
-      }}
-    >
-      <span style={{ color: "var(--green)", fontWeight: 700, flexShrink: 0 }}>
-        {">"}
-      </span>
-      <p style={{ margin: 0, color: "var(--text-soft)" }}>{text}</p>
     </div>
   );
 }
@@ -218,245 +200,109 @@ function formatRefreshTime(value) {
   });
 }
 
-function RefreshNotice({ refresh, hasSnapshot = false }) {
-  if (!refresh) return null;
-  const success = refresh.last_success_at
-    ? `Last successful update: ${formatRefreshTime(refresh.last_success_at)}`
-    : "No successful refresh has been recorded yet.";
-  const observations = refresh.observations_latest
-    ? ` Market observations through ${refresh.observations_latest}.`
-    : "";
-  return (
-    <div className="claim-note">
-      {refresh.in_progress && <p role="status">Refreshing market data…</p>}
-      <p>{success}{observations}</p>
-      {refresh.last_error && (
-        <p role="status">
-          Refresh failed: {refresh.last_error}
-          {hasSnapshot ? " Showing the last saved snapshot." : ""}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function LoadingState() {
-  return (
-    <div role="status" style={{ color: "var(--text-mute)", fontSize: "0.8rem", lineHeight: 1.6 }}>
-      <span style={{ color: "var(--amber)" }}>{">"}</span> Loading saved snapshot…
-    </div>
-  );
-}
-
-function FallbackState({ message, onRetry }) {
-  return (
-    <div style={{ fontSize: "0.8rem", lineHeight: 1.6 }}>
-      <p style={{ margin: "0 0 0.5rem 0", color: "var(--text-soft)" }}>
-        <span style={{ color: "var(--amber)", fontWeight: 700 }}>{">"}</span> {message}
-      </p>
-      {onRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          style={{
-            background: "transparent",
-            border: "1px solid var(--panel-border)",
-            color: "var(--cyan)",
-            padding: "0.25rem 0.5rem",
-            fontSize: "0.7rem",
-            cursor: "pointer",
-            borderRadius: "var(--radius)",
-            fontFamily: "inherit",
-          }}
-        >
-          Retry
-        </button>
-      )}
-    </div>
-  );
-}
-
-const REGIME_LABELS = {
-  risk_on: "Risk-On",
-  risk_off: "Risk-Off",
-  transitional: "Neutral",
-  inflationary: "Inflationary",
-  liquidity_stress: "Liquidity Stress",
+const checks = {
+  verified: ["Verified", "The brief was checked against recorded indicators. It describes past moves and cannot predict future returns."],
+  unverified: ["May be inaccurate", "The summary could not be verified against the recorded indicators."],
+  fallback: ["Data fallback", "The written summary failed verification. These figures come from recorded indicators."],
 };
 
-export default function MarketSummary({ summary, loading, pending = false, error, onRetry }) {
-  if (loading && !summary) {
-    return (
-      <TerminalPanel title="Market takeaway" className="takeaway-panel" style={{ marginBottom: "0.5rem" }}>
-        <LoadingState />
-      </TerminalPanel>
-    );
+const riskLabels = { "Risk-On": "Taking risk", "Risk-Off": "Seeking safety", Neutral: "Balanced" };
+const conditionLabels = {
+  "Transitional / Unstable": "Mixed signals",
+  "Growth Regime": "Growth",
+  "Liquidity Stress": "Tight liquidity",
+  "Inflationary Regime": "Inflation pressure",
+};
+const trendLabels = { Bullish: "Rising", Bearish: "Falling", Neutral: "Mixed" };
+
+// Compare like-dated closes. A yield move has different units and stays in the rates panel.
+function closingHeadline(cards = []) {
+  const index = cards.find(card => card.symbol === "sp500");
+  if (!index?.observed_on || !Number.isFinite(index.change_1d)) return null;
+  const names = { gold: "gold", oil: "WTI crude", usd_index: "the US dollar index" };
+  const other = cards.filter(card => Object.hasOwn(names, card.symbol) &&
+    card.observed_on === index.observed_on && Number.isFinite(card.change_1d))
+    .sort((a, b) => Math.abs(b.change_1d) - Math.abs(a.change_1d))[0];
+  if (!other) return null;
+  function move(value) {
+    const amount = Math.abs(value).toFixed(2);
+    if (amount === "0.00") return "closed flat";
+    return (value > 0 ? "rose " : "fell ") + amount + "%";
   }
+  const join = index.change_1d * other.change_1d < 0 ? ", while " : " and ";
+  return `The S&P 500 ${move(index.change_1d)}${join}${names[other.symbol]} ${move(other.change_1d)}.`;
+}
 
-  if (error && !summary) {
-    return (
-      <TerminalPanel title="Market takeaway" className="takeaway-panel" style={{ marginBottom: "0.5rem" }}>
-        <FallbackState
-          message={error}
-          onRetry={onRetry}
-        />
-      </TerminalPanel>
-    );
-  }
+function MarketSignals({ sentiment, regime }) {
+  if (!sentiment?.label && !sentiment?.equity_trend && !regime?.regime) return null;
+  return (
+    <dl className="brief-signals">
+      {sentiment?.label && <div><dt>Risk appetite</dt><dd>{riskLabels[sentiment.label] || sentiment.label}</dd></div>}
+      {sentiment?.equity_trend && <div><dt>S&P 500 trend</dt><dd>{trendLabels[sentiment.equity_trend] || sentiment.equity_trend}</dd></div>}
+      {regime?.regime && <div><dt>Market conditions</dt><dd>{conditionLabels[regime.regime] || regime.regime}</dd></div>}
+    </dl>
+  );
+}
 
-  const isStructured = Boolean(summary?.headline);
-  const paragraphText =
-    typeof summary?.summary === "string" && summary.summary.trim()
-      ? summary.summary.trim()
-      : null;
-
-  if (!isStructured && !paragraphText) {
-    const waiting = summary?.refresh?.in_progress;
-    return (
-      <TerminalPanel title="Market takeaway" className="takeaway-panel" style={{ marginBottom: "0.5rem" }}>
-        <RefreshNotice refresh={summary?.refresh} />
-        {!waiting && (
-          <FallbackState
-            message={error || "No daily summary available yet."}
-            onRetry={onRetry}
-          />
-        )}
-      </TerminalPanel>
-    );
-  }
-
-  const regimeLabel = summary.regime_label
-    ? REGIME_LABELS[summary.regime_label] || summary.regime_label
-    : null;
-  const validationStatus = summary.validation?.status;
-  const validationLabel =
-    validationStatus === "verified"
-      ? "VERIFIED"
-      : validationStatus === "unverified"
-        ? "MAY BE INACCURATE"
-        : validationStatus === "fallback"
-          ? "DATA FALLBACK"
-          : null;
-  const validationColor =
-    validationStatus === "verified"
-      ? "var(--green)"
-      : "var(--amber)";
-  const validationCopy =
-    validationStatus === "verified"
-      ? "Checked against today's recorded indicators. Not a prediction or a guarantee."
-      : validationStatus === "unverified"
-        ? "This wording was not confirmed against today's recorded indicators. Not a prediction or a guarantee."
-        : validationStatus === "fallback"
-          ? "Showing recorded indicators because the written summary failed its check. Not a prediction or a guarantee."
-          : null;
-  const evidence = summary.evidence && typeof summary.evidence === "object" ? summary.evidence : {};
+export default function MarketSummary({ summary, loading, pending, error, onRetry, sentiment, regime, cards }) {
+  const close = closingHeadline(cards);
+  const headline = summary?.headline || (typeof summary?.summary === "string" && summary.summary.trim());
+  const refresh = summary?.refresh;
+  const evidence = summary?.evidence || {};
+  const check = checks[summary?.validation?.status];
+  const dates = summary?.data_as_of;
+  const latest = dates?.latest || refresh?.observations_latest;
+  const drivers = sentiment?.drivers || [];
+  const canExpand = headline || sentiment?.label || drivers.length > 0 || regime?.regime || refresh;
 
   return (
-    <TerminalPanel
-      title="Market takeaway" className="takeaway-panel"
-      style={{ marginBottom: "0.5rem" }}
-      headerRight={
-        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-          {regimeLabel && (
-            <span
-              style={{
-                fontSize: "0.65rem",
-                color: "var(--text-mute)",
-                letterSpacing: "0.06em",
-              }}
-            >
-              {regimeLabel.toUpperCase()}
-            </span>
-          )}
-          {validationLabel && (
-            <span
-              style={{
-                fontSize: "0.65rem",
-                color: validationColor,
-                letterSpacing: "0.06em",
-              }}
-            >
-              {validationLabel}
-            </span>
-          )}
-          {onRetry && (
-            <button
-              type="button"
-              onClick={onRetry}
-              style={{
-                background: "transparent",
-                border: "none",
-                color: "var(--text-mute)",
-                fontSize: "0.65rem",
-                cursor: "pointer",
-                fontFamily: "inherit",
-                letterSpacing: "0.06em",
-              }}
-            >
-              REFRESH
-            </button>
-          )}
+    <TerminalPanel title="Daily brief" className="takeaway-panel" headerRight={
+      <div className="brief-meta">
+        {latest && <span>Brief through {latest}</span>}
+        {check && <span className={summary.validation.status === "verified" ? "verified" : "caution"}>Brief · {check[0]}</span>}
+        {headline && <button type="button" onClick={onRetry}>REFRESH</button>}
+      </div>
+    }>
+      {loading && !headline && <p className="muted" role="status">Loading saved snapshot…</p>}
+      {refresh?.in_progress && <p className="muted" role="status">Refreshing market data…</p>}
+      {refresh?.last_error && <p className="caution" role="status">
+        {refresh.last_error}{headline && <> <span>Showing the last saved snapshot.</span></>}
+      </p>}
+      {headline && (pending || error) && <p role="status" className="caution">
+        {pending ? "Checking for an updated summary…" : `${error} Showing the previous summary.`}
+      </p>}
+      {(close || headline) && <p className="brief-headline">{close || headline}</p>}
+      {!headline && !loading && !refresh?.in_progress && <div className="action-row">
+          <span className="muted">{error || "No daily summary available yet."}</span>
+          <button className="ui-button" type="button" onClick={onRetry}>Retry</button>
+        </div>}
+      <MarketSignals sentiment={sentiment} regime={regime} />
+
+      {canExpand && <details className="narrative-details">
+        <summary>Explore drivers, risks and sources</summary>
+        {close && headline && <p className="brief-drivers">{headline}</p>}
+        {summary?.headline && <p className="claim-note">Expand a statement to see its supporting indicators.</p>}
+        {check && <p className="claim-note">{check[1]}</p>}
+        <BulletSection title="Market backdrop" items={summary?.regime_summary} evidence={evidence} />
+        <div className="briefing-grid">
+          <BulletSection title="What changed" items={summary?.key_changes} evidence={evidence} />
+          <BulletSection title="Risks to watch" items={summary?.risks_to_watch} evidence={evidence} />
         </div>
-      }
-    >
-      <RefreshNotice refresh={summary.refresh} hasSnapshot />
-      {summary && (pending || error) && (
-        <p role="status" style={{ color: "var(--amber)", fontSize: "0.75rem" }}>
-          {pending ? "Checking for an updated summary…" : `${error} Showing the previous summary.`}
-        </p>
-      )}
-      {summary?.data_as_of && (
-        <p style={{ color: "var(--text-mute)", fontSize: "0.72rem" }}>
-          Underlying observations: {summary.data_as_of.oldest} – {summary.data_as_of.latest}
-        </p>
-      )}
-      {isStructured ? (
-        <>
-          <div
-            style={{
-              borderLeft: "2px solid var(--green)",
-              paddingLeft: "0.65rem",
-              marginBottom: "0.5rem",
-            }}
-          >
-            <div
-              style={{
-                color: "var(--text)",
-                fontSize: "clamp(1.2rem, 2vw, 1.7rem)",
-                fontWeight: 700,
-                lineHeight: 1.45,
-              }}
-            >
-              {summary.headline}
-            </div>
-            <p className="claim-note">Not individually sourced. The claims below carry the supporting indicators.</p>
-          </div>
-
-          {validationCopy && (
-            <p className="claim-note" style={{ color: validationColor }}>
-              {validationCopy}
-            </p>
-          )}
-
-          <BulletSection
-            title="Regime"
-            items={summary.regime_summary}
-            accent="var(--green)"
-            evidence={evidence}
-          />
-          <details className="narrative-details">
-            <summary>Read the briefing · key changes, risks & caveats</summary>
-            <div className="briefing-grid">
-              <BulletSection title="Key Changes" items={summary.key_changes} accent="var(--text-soft)" evidence={evidence} />
-              <BulletSection title="Risks to Watch" items={summary.risks_to_watch} accent="var(--text-soft)" evidence={evidence} />
-            </div>
-            <MoodStrip mood={summary.mood_5d} evidence={evidence} />
-            <BulletSection title="Caveats" items={summary.limitations} accent="var(--text-mute)" sourced={false} />
-          </details>
-        </>
-      ) : (
-        <ParagraphFallback text={paragraphText} />
-      )}
+        <MoodStrip mood={summary?.mood_5d} evidence={evidence} />
+        {summary?.regime_label && <p className="claim-note">Brief classification · {summary.regime_label.replaceAll("_", " ")}</p>}
+        {sentiment?.label && <p className="brief-drivers">
+          Risk appetite · {sentiment.label}{Number.isFinite(sentiment.score) && ` (score ${sentiment.score.toFixed(2)})`}
+          {drivers.length > 0 && <span>Strongest signals · {drivers.join(" · ")}</span>}
+        </p>}
+        {regime?.regime && <RegimeLabel regime={regime} />}
+        <BulletSection title="Limitations" items={summary?.limitations} sourced={false} />
+        {dates?.oldest && dates?.latest && <p className="claim-note">Observations span {dates.oldest} – {dates.latest}</p>}
+        {refresh?.observations_latest && refresh.observations_latest !== latest &&
+          <p className="claim-note">Market observations through {refresh.observations_latest}</p>}
+        {refresh && <p className="claim-note">{refresh.last_success_at
+          ? `Last successful update · ${formatRefreshTime(refresh.last_success_at)}`
+          : "No successful refresh has been recorded yet."}</p>}
+      </details>}
     </TerminalPanel>
   );
 }

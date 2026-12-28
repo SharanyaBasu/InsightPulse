@@ -1,7 +1,9 @@
+import { useLocation } from "react-router-dom";
 import { useMarketData } from "../../context/useMarketData";
 
 export default function BottomStatusBar() {
-  const { overview, lastUpdated, loading, error } = useMarketData();
+  const { pathname } = useLocation();
+  const { overview, lastUpdated, loading, error, refresh, refreshing } = useMarketData();
 
   if (loading || !overview) {
     return (
@@ -23,7 +25,7 @@ export default function BottomStatusBar() {
 
   return (
     <div className="bottom-status" style={barStyle}>
-      <div style={{ display: "flex", gap: "1.5rem", alignItems: "center" }}>
+      {pathname !== "/" && <div style={{ display: "flex", gap: "1.5rem", alignItems: "center" }}>
         <span>
           SENTIMENT:{" "}
           <span style={{ color: scoreColor, fontWeight: 600 }}>
@@ -38,8 +40,9 @@ export default function BottomStatusBar() {
         <span>
           TREND: <span style={{ fontWeight: 600 }}>{s.equity_trend || "—"}</span>
         </span>
-      </div>
-      <span style={{ color: "var(--text-mute)" }}>Last checked: {updatedStr}{error ? " · Refresh failed; showing previous data" : ""}</span>
+      </div>}
+      <span style={{ color: "var(--text-mute)" }}>Last checked: {updatedStr}{error ? " · Showing previous data" : ""}</span>
+      <button type="button" className="check-prices" disabled={refreshing} onClick={refresh}>Check prices</button>
     </div>
   );
 }

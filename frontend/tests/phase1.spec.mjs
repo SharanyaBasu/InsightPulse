@@ -251,11 +251,11 @@ test('refresh timestamps do not imply that old observations are live', async ({ 
   await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible();
   await expect(page.getByText(/Last checked:/)).toBeVisible();
   await page.route('**/api/overview', route => route.fulfill({ status: 500, json: { detail: 'offline' } }));
-  await page.keyboard.press('r');
+  await page.getByRole('button', { name: 'Check prices' }).click();
   await expect(page.getByText('REFRESH FAILED', { exact: true })).toBeVisible();
   await expect(page.getByText('Market data as of 2026-06-11')).toBeVisible();
   await page.route('**/api/overview', route => route.fulfill({ json: snapshot }));
-  await page.keyboard.press('r');
+  await page.getByRole('button', { name: 'Check prices' }).click();
   await expect(page.getByText('CONNECTED', { exact: true })).toBeVisible();
   await expect(page.getByText('Market data as of 2026-06-11')).toBeVisible();
 });
