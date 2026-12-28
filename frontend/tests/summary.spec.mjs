@@ -31,8 +31,8 @@ test('summary errors are visible, retry recovers, and failed refresh keeps the p
   fail = false;
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page.getByText('Evidence-backed test headline')).toBeVisible();
-  await expect(page.getByText('Brief through 2026-10-09')).toBeVisible();
-  await page.getByText('Explore drivers, risks and sources').click();
+  await expect(page.getByText('Through 2026-10-09')).toBeVisible();
+  await page.getByText('Data provenance and validation').click();
   await expect(page.getByText('Observations span 2026-09-01 – 2026-10-09')).toBeVisible();
   backgroundFailed = true;
   await page.getByRole('button', { name: 'REFRESH', exact: true }).click();
@@ -98,7 +98,7 @@ test('supported claims reveal matching evidence and the verified badge is not a 
       evidence_ids: ['usd_index_5d_return'],
     },
     key_changes: [{ text: 'This line has no recorded indicator.', evidence_ids: [] }],
-    risks_to_watch: [],
+    risks_to_watch: [{ text: 'Volatility spike', evidence_ids: [] }],
     mood_5d: { label: 'neutral', probability: 0.5, drivers: [] },
     limitations: ['Past moves can reverse.'],
     evidence: {
@@ -118,10 +118,9 @@ test('supported claims reveal matching evidence and the verified badge is not a 
     return route.fulfill({ json: [] });
   });
   await page.goto('/');
-  await expect(page.getByText('Brief · Verified', {exact:true})).toBeVisible();
-  await page.getByText('Explore drivers, risks and sources').click();
-  await expect(page.getByText(/Expand a statement/)).toBeVisible();
-  await expect(page.getByText(/checked against recorded indicators.*cannot predict future returns/)).toBeVisible();
+  await expect(page.getByText('Verified', {exact:true})).toBeVisible();
+  await expect(page.getByText('Volatility spike')).toBeVisible();
+  await expect(page.getByText(/5D market mood/)).toBeVisible();
   await page.getByText('The dollar strengthened over five days.', { exact: true }).click();
   await expect(page.getByText('Dollar index, 5-day return')).toBeVisible();
   await expect(page.getByText('0.8%', { exact: true })).toBeVisible();
@@ -129,6 +128,22 @@ test('supported claims reveal matching evidence and the verified badge is not a 
   await expect(page.getByText('Observed 2026-06-11', { exact: true })).toBeVisible();
   await expect(page.getByText('Source: market_data', { exact: true })).toBeVisible();
   await page.getByText('This line has no recorded indicator.', { exact: true }).click();
-  await expect(page.getByText('No supporting evidence', { exact: true })).toBeVisible();
+  await expect(page.locator('details.claim[open]').getByText('No supporting evidence', { exact: true })).toBeVisible();
   await expect(page.getByText('Past moves can reverse.', { exact: true })).toBeVisible();
+  await page.getByText('Data provenance and validation').click();
+  await expect(page.getByText(/Expand a statement/)).toBeVisible();
+  await expect(page.getByText(/checked against recorded indicators.*cannot predict future returns/)).toBeVisible();
+});
+
+test('technical indicators remain visible when the brief is unavailable', async ({ page }) => {
+  const data = { ...overview, sentiment: {label: 'Risk-Off', score: -0.45, equity_trend: 'Bearish'},
+    regime: {regime: 'Liquidity Stress', confidence: 'High'} };
+  await page.route('**/api/overview', route => route.fulfill({json:data}));
+  await page.route('**/api/summary/daily', route => route.fulfill({status:503,json:{detail:'Brief unavailable'}}));
+  await page.goto('/');
+  const brief = page.getByRole('region', {name:'Daily brief'});
+  for (const term of ['Brief unavailable', 'Risk-Off', 'Score -0.45', 'Bearish', 'Liquidity Stress', 'High confidence']) {
+    await expect(brief.getByText(term).first()).toBeVisible();
+  }
+  await expect(brief).not.toContainText(/50D SMA|Taking risk|Seeking safety|Falling/);
 });

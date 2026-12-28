@@ -1,4 +1,3 @@
-import RegimeLabel from "./RegimeLabel";
 import TerminalPanel from "../Terminal/TerminalPanel";
 
 function bulletText(item) {
@@ -115,73 +114,15 @@ function Claim({ item, evidence }) {
   );
 }
 
-const sectionTitleStyle = (accent) => ({
-  fontSize: "0.65rem",
-  fontWeight: 600,
-  color: accent,
-  textTransform: "uppercase",
-  letterSpacing: "0.1em",
-  marginBottom: "0.35rem",
-});
-
-function BulletSection({ title, items, accent = "var(--cyan)", evidence = {}, sourced = true }) {
-  const claims = (Array.isArray(items) ? items : items ? [items] : [])
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => bulletText(item));
-
+function BulletSection({ title, items, evidence = {}, sourced = true }) {
+  const claims = (Array.isArray(items) ? items : [items]).filter(bulletText);
   if (!claims.length) return null;
-
   return (
-    <div style={{ marginTop: "0.65rem" }}>
-      <div style={sectionTitleStyle(accent)}>{title}</div>
-      {claims.map(({ item, index }) => (
-        sourced ? (
-          <Claim key={`${title}-${index}`} item={item} evidence={evidence} />
-        ) : (
-          <p key={`${title}-${index}`} className="claim-note" style={{ color: "var(--text-soft)" }}>
-            {bulletText(item)}
-          </p>
-        )
-      ))}
-    </div>
-  );
-}
-
-function MoodStrip({ mood, evidence }) {
-  if (!mood) return null;
-
-  const label = mood.label || "neutral";
-  const color =
-    label === "bullish"
-      ? "var(--green)"
-      : label === "bearish"
-        ? "var(--red)"
-        : "var(--amber)";
-  return (
-    <div
-      style={{
-        marginTop: "0.65rem",
-        padding: "0.45rem 0.55rem",
-        border: "1px solid var(--panel-border)",
-        borderRadius: "var(--radius)",
-        display: "flex",
-        flexWrap: "wrap",
-        gap: "0.5rem 1rem",
-        alignItems: "baseline",
-        fontSize: "0.75rem",
-      }}
-    >
-      <span style={{ color: "var(--text-mute)", textTransform: "uppercase", letterSpacing: "0.08em" }}>
-        5-day mood
-      </span>
-      <span style={{ color, fontWeight: 700 }}>{label}</span>
-      <span className="muted">Qualitative signal</span>
-      {mood.drivers?.length > 0 && (
-        <div style={{ flex: "1 1 100%" }}>
-          {mood.drivers.map((driver, index) => (
-            <Claim key={`mood-${index}`} item={driver} evidence={evidence} />
-          ))}
-        </div>
+    <div className="brief-section">
+      <h3>{title}</h3>
+      {claims.map((item, index) => sourced
+        ? <Claim key={index} item={item} evidence={evidence} />
+        : <p key={index} className="claim-note">{bulletText(item)}</p>
       )}
     </div>
   );
@@ -206,60 +147,70 @@ const checks = {
   fallback: ["Data fallback", "The written summary failed verification. These figures come from recorded indicators."],
 };
 
-const riskLabels = { "Risk-On": "Taking risk", "Risk-Off": "Seeking safety", Neutral: "Balanced" };
-const conditionLabels = {
-  "Transitional / Unstable": "Mixed signals",
-  "Growth Regime": "Growth",
-  "Liquidity Stress": "Tight liquidity",
-  "Inflationary Regime": "Inflation pressure",
-};
-const trendLabels = { Bullish: "Rising", Bearish: "Falling", Neutral: "Mixed" };
-
-// Compare like-dated closes. A yield move has different units and stays in the rates panel.
-function closingHeadline(cards = []) {
-  const index = cards.find(card => card.symbol === "sp500");
-  if (!index?.observed_on || !Number.isFinite(index.change_1d)) return null;
-  const names = { gold: "gold", oil: "WTI crude", usd_index: "the US dollar index" };
-  const other = cards.filter(card => Object.hasOwn(names, card.symbol) &&
-    card.observed_on === index.observed_on && Number.isFinite(card.change_1d))
-    .sort((a, b) => Math.abs(b.change_1d) - Math.abs(a.change_1d))[0];
-  if (!other) return null;
-  function move(value) {
-    const amount = Math.abs(value).toFixed(2);
-    if (amount === "0.00") return "closed flat";
-    return (value > 0 ? "rose " : "fell ") + amount + "%";
-  }
-  const join = index.change_1d * other.change_1d < 0 ? ", while " : " and ";
-  return `The S&P 500 ${move(index.change_1d)}${join}${names[other.symbol]} ${move(other.change_1d)}.`;
+function signed(value) {
+  return (value > 0 ? "+" : "") + value.toFixed(2);
 }
 
-function MarketSignals({ sentiment, regime }) {
-  if (!sentiment?.label && !sentiment?.equity_trend && !regime?.regime) return null;
-  return (
+function MarketSignals({ overview }) {
+  const { sentiment, regime, market_cards, correlations } = overview;
+  const spx = market_cards?.find(card => card.symbol === "sp500");
+  const { vix, dispersion, correlations: labels } = regime?.signals || {};
+  const pairs = [
+    ["spx_vs_10y", "SPX / 10Y"],
+    ["spx_vs_dxy", "SPX / DXY"],
+    ["gold_vs_10y", "Gold / 10Y"],
+  ].map(([key, name]) => {
+    const pair = correlations?.find(item => item.key === key);
+    const label = labels?.[key] || pair?.label;
+    const value = Number.isFinite(pair?.correlation) ? signed(pair.correlation) : null;
+    return (label || value) && <span key={key}>{name} <b>{[value, label].filter(Boolean).join(" · ")}</b></span>;
+  }).filter(Boolean);
+
+  return <>
     <dl className="brief-signals">
-      {sentiment?.label && <div><dt>Risk appetite</dt><dd>{riskLabels[sentiment.label] || sentiment.label}</dd></div>}
-      {sentiment?.equity_trend && <div><dt>S&P 500 trend</dt><dd>{trendLabels[sentiment.equity_trend] || sentiment.equity_trend}</dd></div>}
-      {regime?.regime && <div><dt>Market conditions</dt><dd>{conditionLabels[regime.regime] || regime.regime}</dd></div>}
+      {sentiment?.label && <div>
+        <dt>Cross-asset sentiment</dt>
+        <dd>{sentiment.label}{Number.isFinite(sentiment.score) && <small>Score {signed(sentiment.score)}</small>}</dd>
+        {sentiment.drivers?.length > 0 && <dd className="signal-note">Drivers · {sentiment.drivers.join(" · ")}</dd>}
+      </div>}
+      {sentiment?.equity_trend && <div>
+        <dt>S&amp;P 500 trend</dt>
+        <dd>{sentiment.equity_trend}{Number.isFinite(spx?.change_1w) && <small>5D {signed(spx.change_1w)}%</small>}</dd>
+        {Number.isFinite(sentiment.sp500_sma_50d) && <dd className="signal-note">
+          {Number.isFinite(spx?.price) && <>Close {spx.price.toFixed(2)} · </>}50D SMA {sentiment.sp500_sma_50d.toFixed(2)}
+        </dd>}
+      </div>}
+      {regime?.regime && <div>
+        <dt>Macro regime</dt>
+        <dd>{regime.regime}{regime.confidence && <small>{regime.confidence} confidence</small>}</dd>
+        {regime.description && <dd className="signal-note">{regime.description}</dd>}
+      </div>}
     </dl>
-  );
+    {(Number.isFinite(vix?.value) || Number.isFinite(dispersion?.value) || pairs.length > 0) &&
+      <div className="brief-indicators">
+        {Number.isFinite(vix?.value) && <span>VIX <b>{vix.value.toFixed(2)} · {vix.level}</b>
+          {Number.isFinite(vix.percentile) && <> · percentile {vix.percentile}</>}</span>}
+        {Number.isFinite(dispersion?.value) && <span>1M sector dispersion <b>{dispersion.value.toFixed(2)}% · {dispersion.level}</b></span>}
+        {pairs.length > 0 && <div className="brief-pairs"><strong>60-observation correlations</strong>{pairs}</div>}
+      </div>}
+  </>;
 }
 
-export default function MarketSummary({ summary, loading, pending, error, onRetry, sentiment, regime, cards }) {
-  const close = closingHeadline(cards);
+export default function MarketSummary({ summary, loading, pending, error, onRetry, overview }) {
   const headline = summary?.headline || (typeof summary?.summary === "string" && summary.summary.trim());
   const refresh = summary?.refresh;
   const evidence = summary?.evidence || {};
   const check = checks[summary?.validation?.status];
   const dates = summary?.data_as_of;
   const latest = dates?.latest || refresh?.observations_latest;
-  const drivers = sentiment?.drivers || [];
-  const canExpand = headline || sentiment?.label || drivers.length > 0 || regime?.regime || refresh;
+  const mood = summary?.mood_5d;
+  const canExpand = headline || refresh || check || dates;
 
   return (
     <TerminalPanel title="Daily brief" className="takeaway-panel" headerRight={
       <div className="brief-meta">
-        {latest && <span>Brief through {latest}</span>}
-        {check && <span className={summary.validation.status === "verified" ? "verified" : "caution"}>Brief · {check[0]}</span>}
+        {latest && <span>Through {latest}</span>}
+        {check && <span className={summary.validation.status === "verified" ? "verified" : "caution"}>{check[0]}</span>}
         {headline && <button type="button" onClick={onRetry}>REFRESH</button>}
       </div>
     }>
@@ -271,31 +222,29 @@ export default function MarketSummary({ summary, loading, pending, error, onRetr
       {headline && (pending || error) && <p role="status" className="caution">
         {pending ? "Checking for an updated summary…" : `${error} Showing the previous summary.`}
       </p>}
-      {(close || headline) && <p className="brief-headline">{close || headline}</p>}
+      {headline && <p className="brief-headline">{headline}</p>}
       {!headline && !loading && !refresh?.in_progress && <div className="action-row">
           <span className="muted">{error || "No daily summary available yet."}</span>
           <button className="ui-button" type="button" onClick={onRetry}>Retry</button>
         </div>}
-      <MarketSignals sentiment={sentiment} regime={regime} />
+      <MarketSignals overview={overview} />
+      <BulletSection title={summary?.regime_label
+        ? "Regime analysis · " + summary.regime_label.replaceAll("_", " ")
+        : "Regime analysis"} items={summary?.regime_summary} evidence={evidence} />
+      <div className="briefing-grid">
+        <BulletSection title="Key changes" items={summary?.key_changes} evidence={evidence} />
+        <BulletSection title="Risks to watch" items={summary?.risks_to_watch} evidence={evidence} />
+      </div>
+      {mood && <div className="brief-mood">
+        <div>5D market mood {mood.label && <strong>{mood.label}</strong>} · Qualitative signal</div>
+        {mood.drivers?.map((driver, i) => <Claim key={i} item={driver} evidence={evidence} />)}
+      </div>}
+      <BulletSection title="Limitations" items={summary?.limitations} sourced={false} />
 
       {canExpand && <details className="narrative-details">
-        <summary>Explore drivers, risks and sources</summary>
-        {close && headline && <p className="brief-drivers">{headline}</p>}
-        {summary?.headline && <p className="claim-note">Expand a statement to see its supporting indicators.</p>}
+        <summary>Data provenance and validation</summary>
+        {summary?.headline && <p className="claim-note">Expand a statement to see its supporting indicators. The headline has no separate citation.</p>}
         {check && <p className="claim-note">{check[1]}</p>}
-        <BulletSection title="Market backdrop" items={summary?.regime_summary} evidence={evidence} />
-        <div className="briefing-grid">
-          <BulletSection title="What changed" items={summary?.key_changes} evidence={evidence} />
-          <BulletSection title="Risks to watch" items={summary?.risks_to_watch} evidence={evidence} />
-        </div>
-        <MoodStrip mood={summary?.mood_5d} evidence={evidence} />
-        {summary?.regime_label && <p className="claim-note">Brief classification · {summary.regime_label.replaceAll("_", " ")}</p>}
-        {sentiment?.label && <p className="brief-drivers">
-          Risk appetite · {sentiment.label}{Number.isFinite(sentiment.score) && ` (score ${sentiment.score.toFixed(2)})`}
-          {drivers.length > 0 && <span>Strongest signals · {drivers.join(" · ")}</span>}
-        </p>}
-        {regime?.regime && <RegimeLabel regime={regime} />}
-        <BulletSection title="Limitations" items={summary?.limitations} sourced={false} />
         {dates?.oldest && dates?.latest && <p className="claim-note">Observations span {dates.oldest} – {dates.latest}</p>}
         {refresh?.observations_latest && refresh.observations_latest !== latest &&
           <p className="claim-note">Market observations through {refresh.observations_latest}</p>}

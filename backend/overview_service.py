@@ -141,17 +141,29 @@ def _classify_risk(score: float):
     return "Neutral"
 
 
-def _classify_equity_trend(spx: pd.Series):
+def _sentiment_drivers(group_scores: pd.DataFrame) -> list[str]:
+    """Rank group mean z-scores before weighting. The engine already inverts VIX."""
+    if not isinstance(group_scores, pd.DataFrame) or group_scores.empty:
+        return []
+    row = group_scores.iloc[-1]
+    names = {"vol": "Inverse VIX", "fx": "FX"}
+    top = row[np.isfinite(row)].abs().nlargest(3)
+    return [f"{names.get(g, g.capitalize())} z {row[g]:+.2f}" for g in top.index]
+
+
+def _equity_trend_signals(spx: pd.Series | None) -> dict:
+    """Expose the same moving average used by the existing trend rule."""
     if spx is None or spx.dropna().shape[0] < 60:
-        return "Neutral"
+        return {"equity_trend": "Neutral", "sp500_sma_50d": None}
     ret5 = _pct_change(spx, 5)
-    ma50 = spx.rolling(50).mean()
-    above = spx.iloc[-1] > ma50.iloc[-1]
+    ma50 = spx.rolling(50).mean().iloc[-1]
+    above = spx.iloc[-1] > ma50
+    trend = "Neutral"
     if ret5 >= 1 and above:
-        return "Bullish"
-    if ret5 <= -1 and not above:
-        return "Bearish"
-    return "Neutral"
+        trend = "Bullish"
+    elif ret5 <= -1 and not above:
+        trend = "Bearish"
+    return {"equity_trend": trend, "sp500_sma_50d": float(ma50) if np.isfinite(ma50) else None}
 
 
 def _build_cross_asset(market_df: pd.DataFrame, macro_daily: pd.DataFrame) -> list:
@@ -355,13 +367,6 @@ def build_overview_snapshot(force_refresh=False):
     sentiment_series, group_scores = generate_sentiment_series()
     score = float(sentiment_series.iloc[-1])
     risk_label = _classify_risk(score)
-    drivers = []
-    if isinstance(group_scores, pd.DataFrame):
-        row = group_scores.iloc[-1]
-        sorted_groups = row.abs().sort_values(ascending=False)
-        for g in sorted_groups.index[:3]:
-            arrow = "↑" if row[g] > 0 else "↓" if row[g] < 0 else "→"
-            drivers.append(f"{g.capitalize()} {arrow}")
 
     # ------------------------
     # Macro chips
@@ -442,8 +447,8 @@ def build_overview_snapshot(force_refresh=False):
         "sentiment": {
             "score": score,
             "label": risk_label,
-            "drivers": drivers,
-            "equity_trend": _classify_equity_trend(market_df.get("sp500")),
+            "drivers": _sentiment_drivers(group_scores),
+            **_equity_trend_signals(market_df.get("sp500")),
         },
         "market_cards": cards,
         "macro": macro_out,

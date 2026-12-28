@@ -42,22 +42,22 @@ test('navigation uses links without global shortcuts or the help dialog', async 
 
 test('overview consolidates signals and keeps detailed comparisons on their tabs', async ({ page }) => {
   await mock(page);
-  const data = {...overview, market_cards:[...overview.market_cards,
-      {symbol:'gold',name:'Gold',price:2000,observed_on:'2026-03-21',change_1d:-0.52},
-      {symbol:'oil',name:'Oil',price:64,observed_on:'2026-03-20',change_1d:4.9}],
-    regime:{regime:'Growth Regime', confidence:'Low', description:'Volatility contained.'},
+  const data = {...overview,
+    market_cards: [...overview.market_cards, {symbol:'gold',name:'Gold',price:2000,observed_on:'2026-03-21',change_1d:-0.52}],
+    sentiment:{label:'Risk-On',score:0.53,equity_trend:'Bullish',sp500_sma_50d:5621.32,drivers:['Equities z +1.21','Inverse VIX z -0.78']},
+    regime:{regime:'Transitional / Unstable',confidence:'Low',description:'Volatility contained.',
+      signals:{vix:{value:16.2,percentile:35.5,level:'Subdued'},dispersion:{value:3.52,level:'Low'}}},
     correlations:[{pair:'S&P 500 vs DXY', key:'spx_vs_dxy', correlation:0.41, label:'Positive'}]};
   await page.route('**/api/overview', route => route.fulfill({json:data}));
   await page.goto('/');
   const brief = page.getByRole('region', {name:'Daily brief'});
-  await expect(brief.getByText('The S&P 500 rose 0.30%, while gold fell 0.52%.')).toBeVisible();
-  await expect(brief.getByText('Balanced')).toBeVisible();
-  await expect(brief.getByText('Growth', {exact:true})).toBeVisible();
-  await expect(brief.getByText(/Equities up/)).not.toBeVisible();
-  await brief.getByText('Explore drivers, risks and sources').click();
-  await expect(brief.getByText(/Equities up/)).toBeVisible();
-  await expect(brief.getByText('Equities rise as gold retreats')).toBeVisible();
-  await expect(brief.getByText('Volatility contained.')).toBeVisible();
+  await expect(brief.locator('.brief-headline')).toHaveText('Equities rise as gold retreats');
+  for (const term of ['Risk-On', 'Score +0.53', 'Bullish', '5D +1.50%', '50D SMA 5621.32',
+    'Transitional / Unstable', 'Low confidence', 'Volatility contained.', 'Equities z +1.21', 'Inverse VIX z -0.78',
+    '16.20', 'percentile 35.5', '3.52%', '+0.41', 'Mixed conditions across markets.', 'Equities gained.']) {
+    await expect(brief.getByText(term).first()).toBeVisible();
+  }
+  await expect(brief).not.toContainText(/Taking risk|Mixed signals|Rising/);
   await expect(page.getByRole('heading',{name:/Regional performance|Sector performance|Key correlations|Market pulse/})).toHaveCount(0);
   await page.getByRole('link', {name:'CROSS-ASSET'}).click();
   await expect(page.getByText('S&P 500 vs DXY', {exact:true})).toBeVisible();
